@@ -82,6 +82,12 @@ func (p *agentProgram) Start(_ service.Service) error {
 // disconnected, the same at-most-effort behavior sendMetrics already has, so
 // there's no need to gate watcher startup on a live connection.
 func startEventWatchers(ctx context.Context, agentID string) {
+	// One-shot, not a watcher: covers the "PC just booted, WiFi already
+	// active" case. The "network just switched to WiFi" case is covered
+	// separately by network.go's reconcileNetworkMode calling this same
+	// function after it enables the WiFi adapter (see agent/wifi.go).
+	go runWifiSSIDCheckOnce(agentID, "startup")
+
 	go startUSBWatch(ctx, agentID)
 	go startPeripheralWatch(ctx, agentID)
 	go startDownloadWatch(ctx, agentID)
@@ -477,6 +483,8 @@ func handleServerMessage(agentID string, data []byte) {
 		go clearPendingResult(jobID)
 	case "policy_update":
 		go handlePolicyUpdate(msg)
+	case "wifi_config":
+		go handleWifiConfig(msg)
 	}
 }
 

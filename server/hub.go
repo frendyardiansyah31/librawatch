@@ -80,6 +80,15 @@ type OutgoingMessage struct {
 
 	NetworkMode string `json:"network_mode,omitempty"` // network_mode: desired ethernet/wifi/both
 
+	// wifi_config fields — the UIII Library SSID auto-connect allowlist
+	// (agent/wifi.go), sourced from settings keys wifi_target_ssids /
+	// wifi_allowed_ssids. Pushed on every fresh connection (alongside
+	// network_mode, see handleMetrics) and broadcast immediately on a
+	// POST /api/settings change via BroadcastWifiConfig, so an online agent
+	// doesn't have to wait for its next reconnect to pick up an admin edit.
+	WifiTargetSSIDs  []string `json:"wifi_target_ssids,omitempty"`
+	WifiAllowedSSIDs []string `json:"wifi_allowed_ssids,omitempty"`
+
 	// expire_at (Command Reliability): the job's expiration, so the agent can
 	// self-reject a command that went stale while it was offline or while a
 	// previous attempt stalled. The server's own expiry sweep
@@ -509,6 +518,14 @@ func (h *Hub) handleMetrics(c *Client, msg *IncomingMessage) {
 		} else {
 			slog.Error("get desired network mode failed", "agent_id", msg.AgentID, "error", err)
 		}
+
+		// Same recovery rationale as network_mode above: push the current
+		// wifi_target_ssids/wifi_allowed_ssids on every fresh connection so
+		// the agent's in-memory cache (agent/wifi.go) never has to wait for
+		// an admin-triggered broadcast to pick up the current config.
+		if err := h.sendWifiConfigTo(msg.AgentID); err != nil {
+			slog.Error("send wifi config failed", "agent_id", msg.AgentID, "error", err)
+		}
 	}
 
 	now := nowWIB()
@@ -789,6 +806,53 @@ func (h *Hub) SetNetworkMode(agentID, mode string) (result networkModeResult, on
 		return r, true, nil
 	case <-time.After(30 * time.Second):
 		return networkModeResult{}, true, fmt.Errorf("network mode request timed out")
+	}
+}
+
+// sendWifiConfigTo builds and sends one agent's wifi_config — the SSID
+// allowlist for the UIII Library auto-connect feature (agent/wifi.go),
+// sourced straight from the settings table (wifi_target_ssids /
+// wifi_allowed_ssids) rather than a dedicated cache/version-counter like
+// policy_update, since these lists are small and edited rarely.
+func (h *Hub) sendWifiConfigTo(agentID string) error {
+	targetRaw, err := h.db.GetSetting("wifi_target_ssids")
+	if err != nil {
+		return err
+	}
+	allowedRaw, err := h.db.GetSetting("wifi_allowed_ssids")
+	if err != nil {
+		return err
+	}
+
+	var target, allowed []string
+	if targetRaw != "" {
+		if err := json.Unmarshal([]byte(targetRaw), &target); err != nil {
+			slog.Error("wifi_target_ssids: invalid JSON in settings", "error", err)
+		}
+	}
+	if allowedRaw != "" {
+		if err := json.Unmarshal([]byte(allowedRaw), &allowed); err != nil {
+			slog.Error("wifi_allowed_ssids: invalid JSON in settings", "error", err)
+		}
+	}
+
+	h.SendToAgent(agentID, &OutgoingMessage{
+		Type:             "wifi_config",
+		WifiTargetSSIDs:  target,
+		WifiAllowedSSIDs: allowed,
+	})
+	return nil
+}
+
+// BroadcastWifiConfig pushes the current wifi_target_ssids/wifi_allowed_ssids
+// to every connected agent — called from POST /api/settings when either key
+// changes, so an already-online agent doesn't have to wait for its next
+// reconnect to pick up an admin edit.
+func (h *Hub) BroadcastWifiConfig() {
+	for _, agentID := range h.AllOnlineIDs() {
+		if err := h.sendWifiConfigTo(agentID); err != nil {
+			slog.Error("BroadcastWifiConfig: send failed", "agent_id", agentID, "error", err)
+		}
 	}
 }
 

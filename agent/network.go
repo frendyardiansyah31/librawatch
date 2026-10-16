@@ -228,6 +228,20 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 		output = strings.Join(errs, "; ")
 	}
 	sendNetworkModeResult(agentID, currentMode, status, output)
+
+	// Trigger the one-shot SSID allowlist check (agent/wifi.go) whenever this
+	// reconcile call took some action (the early "already converged" return
+	// above skips this) AND the end state has WiFi active — not just when
+	// THIS call is the one flipping the adapter from off to on. A both->wifi
+	// transition, for example, only disables ethernet and never touches an
+	// already-enabled WiFi adapter, so gating on needEnableWifi alone
+	// silently skipped this exact case (found via manual testing — see
+	// SESSION_MEMORY.md). Not part of the networkMu critical section: it does
+	// its own independent netsh calls and must not extend how long
+	// reconcileNetworkMode holds the lock.
+	if wantWifi && finalWifiEnabled {
+		go runWifiSSIDCheckOnce(agentID, "network_mode_switch")
+	}
 }
 
 func sendNetworkModeResult(agentID, mode, status, output string) {

@@ -629,6 +629,15 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 				return
 			}
 		}
+
+		// Push the new SSID allowlist to online agents right away (agent/wifi.go)
+		// instead of making them wait for their next reconnect.
+		if _, ok := req["wifi_target_ssids"]; ok {
+			hub.BroadcastWifiConfig()
+		} else if _, ok := req["wifi_allowed_ssids"]; ok {
+			hub.BroadcastWifiConfig()
+		}
+
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 

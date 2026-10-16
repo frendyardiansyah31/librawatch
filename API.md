@@ -74,8 +74,8 @@ Alert types: `cpu_high`, `ram_high` (threshold + 3x consecutive check), `blackli
 ### Settings
 | Method | Path | Fungsi |
 |---|---|---|
-| GET | `/api/settings` | Ambil semua setting (threshold CPU/RAM, Telegram, Email, blacklist, wol_networks, floor_map_layout, dll) |
-| POST | `/api/settings` | Update setting (key-value, langsung berlaku tanpa restart) |
+| GET | `/api/settings` | Ambil semua setting (threshold CPU/RAM, Telegram, Email, blacklist, wol_networks, wifi_target_ssids, wifi_allowed_ssids, floor_map_layout, dll) |
+| POST | `/api/settings` | Update setting (key-value, langsung berlaku tanpa restart). Khusus `wifi_target_ssids`/`wifi_allowed_ssids`: langsung di-broadcast ke semua agent yang online lewat WS (`wifi_config` message), gak nunggu reconnect (lihat `agent/wifi.go` — SSID auto-connect ke `UIII Library`, forget SSID di luar allowlist) |
 
 ### Applications (Application Catalog — Phase 1)
 | Method | Path | Fungsi |

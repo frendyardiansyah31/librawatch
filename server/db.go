@@ -632,7 +632,13 @@ func (db *DB) DeleteAgent(id string) error {
 }
 
 func (db *DB) UpsertAgent(a *Agent) error {
-	_, err := db.Exec(`
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
 		INSERT INTO agents (id, hostname, ip, os, last_seen, mesh_id, status, created_at, agent_version, windows_version, disk_capacity_gb, mac_address)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -648,7 +654,19 @@ func (db *DB) UpsertAgent(a *Agent) error {
 	`, a.ID, a.Hostname, a.IP, a.OS,
 		fmtTime(a.LastSeen), a.MeshID, a.Status, fmtTime(a.CreatedAt),
 		a.AgentVersion, a.WindowsVersion, a.DiskCapacityGB, a.MacAddress)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// IP is live state: if another agent row still holds this IP (its PC was
+	// shut down and the lease moved here), blank that stale copy so only the
+	// PC that actually reports the IP shows it.
+	if a.IP != "" && a.IP != "unknown" {
+		if _, err := tx.Exec(`UPDATE agents SET ip = '' WHERE ip = ? AND id <> ?`, a.IP, a.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
@@ -1474,9 +1492,20 @@ func (db *DB) GetAllSettings() (map[string]string, error) {
 	return settings, rows.Err()
 }
 
+// defaultWifiTargetSSIDs and defaultWifiAllowedSSIDs seed the wifi_target_ssids
+// / wifi_allowed_ssids settings on first run (see InitDefaultSettings) — the
+// UIII Library SSID auto-connect feature (agent/wifi.go). Overridable anytime
+// via POST /api/settings without a redeploy.
+var (
+	defaultWifiTargetSSIDs  = []string{"UIII Library"}
+	defaultWifiAllowedSSIDs = []string{"UIII CampusNet", "UIII CampusNet 2", "UIII Library", "UIII Library 2"}
+)
+
 func (db *DB) InitDefaultSettings(cfg *Config) error {
 	blacklistJSON, _ := json.Marshal(cfg.Alerts.Blacklist)
 	wolNetworksJSON, _ := json.Marshal(cfg.WoL.Networks)
+	wifiTargetSSIDsJSON, _ := json.Marshal(defaultWifiTargetSSIDs)
+	wifiAllowedSSIDsJSON, _ := json.Marshal(defaultWifiAllowedSSIDs)
 
 	// One-time backward-compat note: wol_networks is a brand-new key. If a
 	// Phase 1 install already has a wol_broadcast_address but config.yaml's
@@ -1511,6 +1540,8 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		"wol_enabled":           strconv.FormatBool(cfg.WoL.Enabled),
 		"wol_port":              fmt.Sprintf("%d", cfg.WoL.Port),
 		"wol_networks":          string(wolNetworksJSON),
+		"wifi_target_ssids":     string(wifiTargetSSIDsJSON),
+		"wifi_allowed_ssids":    string(wifiAllowedSSIDsJSON),
 	}
 
 	for k, v := range defaults {
