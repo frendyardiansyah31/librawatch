@@ -24,6 +24,7 @@ const (
 var (
 	pendingAcksFile   = `C:\LibraryAgent\pending_acks.json`
 	completedJobsFile = `C:\LibraryAgent\completed_jobs.json`
+	overrideFile      = `C:\LibraryAgent\network_override.json`
 )
 
 // getServerURL returns the WebSocket server URL.

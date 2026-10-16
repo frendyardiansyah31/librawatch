@@ -97,6 +97,7 @@ func startEventWatchers(ctx context.Context, agentID string) {
 	go startSoftwareInventoryLoop(ctx, agentID)
 	go startProcessStartWatch(ctx, agentID)
 	go startUSBPopupWatch(ctx) // event-driven, local-only, doesn't report to server
+	go startNetworkOverrideWatch(ctx, agentID) // Local Network Override detector, docs/NETWORK-OVERRIDE-PLAN.md M2
 }
 
 func (p *agentProgram) Stop(_ service.Service) error {
@@ -212,6 +213,7 @@ func main() {
 	}
 
 	initPolicyCache()
+	initNetworkOverride()
 
 	serverURL := getServerURL()
 	serverBaseURL = strings.Replace(serverURL, "ws://", "http://", 1)

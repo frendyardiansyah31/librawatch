@@ -92,6 +92,39 @@ func TestSubmitCommand_DuplicateOfCompletedJobResendsResult(t *testing.T) {
 	}
 }
 
+// Milestone M1 (docs/NETWORK-OVERRIDE-PLAN.md) — proves explicit actually
+// gets extracted from the raw decoded message, not just declared on the wire
+// struct server-side. Deliberately does not call reconcileNetworkMode or
+// runCommandHandler: those run real PowerShell against live adapters, which
+// a unit test must never do (see TestProcessCommand_DuplicateAtExecTimeResendsNotRun's
+// comment above for the same concern with "exec").
+func TestParseNetworkModeCommand(t *testing.T) {
+	mode, explicit := parseNetworkModeCommand(map[string]interface{}{
+		"network_mode": "ethernet", "explicit": true,
+	})
+	if mode != "ethernet" || !explicit {
+		t.Errorf("got mode=%q explicit=%v, want ethernet/true", mode, explicit)
+	}
+
+	// Passive reconnect push: explicit key absent entirely (omitempty drops
+	// a false value) — must default to false, not error or panic.
+	mode, explicit = parseNetworkModeCommand(map[string]interface{}{
+		"network_mode": "wifi",
+	})
+	if mode != "wifi" || explicit {
+		t.Errorf("got mode=%q explicit=%v, want wifi/false", mode, explicit)
+	}
+
+	// Wrong-typed explicit (defensive — a malformed/foreign message) must
+	// not panic, just fail the type assertion to false.
+	mode, explicit = parseNetworkModeCommand(map[string]interface{}{
+		"network_mode": "both", "explicit": "true",
+	})
+	if mode != "both" || explicit {
+		t.Errorf("got mode=%q explicit=%v, want both/false", mode, explicit)
+	}
+}
+
 func TestParseExpireAt(t *testing.T) {
 	if parseExpireAt(map[string]interface{}{}) != nil {
 		t.Error("missing expire_at → nil")

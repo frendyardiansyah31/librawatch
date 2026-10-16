@@ -80,6 +80,19 @@ type OutgoingMessage struct {
 
 	NetworkMode string `json:"network_mode,omitempty"` // network_mode: desired ethernet/wifi/both
 
+	// Explicit marks a network_mode push as an explicit, just-now admin
+	// decision (always true from SetNetworkMode, since both its callers —
+	// api.go's POST /agents/:id/network-mode and commands.go's enable/disable
+	// toggles — are explicit admin actions) as opposed to the passive
+	// reconnect-recovery re-announcement sent from handleMetrics, which never
+	// sets this field. omitempty means a false/unset value and a pre-this-field
+	// server build produce byte-identical wire JSON — an agent build that
+	// doesn't understand this field yet treats both cases alike, exactly the
+	// existing passive behavior. Consumed by agent/network.go's
+	// reconcileNetworkMode to decide whether a push may clear a pending Local
+	// Network Override (docs/NETWORK-OVERRIDE-PLAN.md, milestone M1/M4).
+	Explicit bool `json:"explicit,omitempty"`
+
 	// wifi_config fields — the UIII Library SSID auto-connect allowlist
 	// (agent/wifi.go), sourced from settings keys wifi_target_ssids /
 	// wifi_allowed_ssids. Pushed on every fresh connection (alongside
@@ -792,12 +805,16 @@ func (h *Hub) handleNetworkModeResult(msg *IncomingMessage) {
 // for its reconciliation result. online=false means the agent wasn't
 // connected to receive the push — not an error, since the desired mode is
 // persisted by the caller regardless and will be reconciled on next connect.
+// Always sends Explicit:true — every caller of this function (api.go's
+// POST /agents/:id/network-mode, commands.go's enable/disable toggles) is an
+// explicit admin decision; the passive reconnect re-announcement is a
+// separate code path (handleMetrics) that never calls this function.
 func (h *Hub) SetNetworkMode(agentID, mode string) (result networkModeResult, online bool, err error) {
 	ch := make(chan networkModeResult, 1)
 	h.networkModeWaiters.Store(agentID, ch)
 	defer h.networkModeWaiters.Delete(agentID)
 
-	if !h.SendToAgent(agentID, &OutgoingMessage{Type: "network_mode", NetworkMode: mode}) {
+	if !h.SendToAgent(agentID, &OutgoingMessage{Type: "network_mode", NetworkMode: mode, Explicit: true}) {
 		return networkModeResult{}, false, nil
 	}
 

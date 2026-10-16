@@ -118,7 +118,15 @@ func currentCombinedMode(wifiEnabled, ethEnabled bool) string {
 // performs zero adapter actions and simply reports the already-converged
 // state. This is what eliminates the old command-replay bug class — there is
 // no stored action to redo, only a target and a live comparison against it.
-func reconcileNetworkMode(agentID, desiredMode string) {
+//
+// explicit mirrors the wire message's Explicit field (server/hub.go) — true
+// only for a just-now admin decision (SetNetworkMode's two callers), false
+// for the passive reconnect re-announcement (handleMetrics). An explicit
+// call unconditionally clears any pending Local Network Override (M1/M4,
+// docs/NETWORK-OVERRIDE-PLAN.md) and is obeyed in full; a non-explicit call
+// respects one by skipping the disable action for the protected adapter
+// only — see the "Local Network Override gate" block below.
+func reconcileNetworkMode(agentID, desiredMode string, explicit bool) {
 	networkMu.Lock()
 	defer networkMu.Unlock()
 
@@ -126,6 +134,7 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 		sendNetworkModeResult(agentID, "unknown", "error", fmt.Sprintf("unrecognized desired mode: %q", desiredMode))
 		return
 	}
+	setLastDesiredMode(desiredMode)
 
 	wifiName := wifiAdapterName()
 	ethName := ethernetAdapterName()
@@ -151,7 +160,23 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 	needDisableWifi := !wantWifi && wifiFound && wifiEnabled
 	needDisableEth := !wantEth && ethFound && ethEnabled
 
+	// Local Network Override gate (M4) — decision logic lives in
+	// agent/networkoverride.go's applyNetworkOverrideGate (pure, unit-tested
+	// there); this is just the one call plus the one side effect.
+	var deferredAdapter string
+	var shouldClear bool
+	needDisableWifi, needDisableEth, deferredAdapter, shouldClear =
+		applyNetworkOverrideGate(explicit, currentNetworkOverride(), wifiName, ethName, needDisableWifi, needDisableEth)
+	if shouldClear {
+		clearNetworkOverride("explicit admin command")
+	}
+
 	if !needEnableWifi && !needEnableEth && !needDisableWifi && !needDisableEth {
+		if deferredAdapter != "" {
+			sendNetworkModeResult(agentID, currentCombinedMode(wifiEnabled, ethEnabled), "deferred",
+				fmt.Sprintf("local network override active on %s: manual enable protected, not disabling", deferredAdapter))
+			return
+		}
 		status := "ok"
 		if len(errs) > 0 {
 			status = "error"
@@ -164,11 +189,13 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 	// Phase 1: bring up everything that should be up, before touching
 	// anything that should go down.
 	if needEnableWifi {
+		markSelfInitiated(wifiName, true)
 		if err := enableAdapter(wifiName); err != nil {
 			errs = append(errs, fmt.Sprintf("enable wifi failed: %v", err))
 		}
 	}
 	if needEnableEth {
+		markSelfInitiated(ethName, true)
 		if err := enableAdapter(ethName); err != nil {
 			errs = append(errs, fmt.Sprintf("enable ethernet failed: %v", err))
 		}
@@ -193,6 +220,7 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 	// replacement (if this transition depends on one) is confirmed up.
 	if needDisableWifi {
 		if !needEnableEth || ethConfirmed {
+			markSelfInitiated(wifiName, false)
 			if err := disableAdapter(wifiName); err != nil {
 				errs = append(errs, fmt.Sprintf("disable wifi failed: %v", err))
 			}
@@ -202,6 +230,7 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 	}
 	if needDisableEth {
 		if !needEnableWifi || wifiConfirmed {
+			markSelfInitiated(ethName, false)
 			if err := disableAdapter(ethName); err != nil {
 				errs = append(errs, fmt.Sprintf("disable ethernet failed: %v", err))
 			}
@@ -222,8 +251,15 @@ func reconcileNetworkMode(agentID, desiredMode string) {
 	if (wantWifi && wifiFound && !finalWifiEnabled) || (wantEth && ethFound && !finalEthEnabled) || currentMode == "none" {
 		status = "error"
 	}
+	if deferredAdapter != "" && status == "ok" {
+		status = "deferred"
+	}
 
 	output := "converged to " + currentMode
+	if deferredAdapter != "" {
+		output = fmt.Sprintf("converged to %s (local network override active on %s: manual enable protected, not disabled)",
+			currentMode, deferredAdapter)
+	}
 	if len(errs) > 0 {
 		output = strings.Join(errs, "; ")
 	}

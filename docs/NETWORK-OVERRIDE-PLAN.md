@@ -1,11 +1,13 @@
 # Local Network Override — Trace, Diagnosis & Implementation Plan
 
-Status: **planning only — no code written yet**. This document is the output of a
-trace-and-diagnose pass over the existing `network_mode` feature, followed by a
-phased implementation plan for a new **Local Network Override** capability: when
-an admin manually re-enables a disabled adapter (Ethernet or Wi-Fi) directly in
-Windows, the agent should stop fighting that change until the next reboot,
-instead of silently reverting it on the next WebSocket reconnect.
+Status: **M1–M4 (core local fix) implemented and tested, not yet committed. M5
+(server sync) and M6 (dashboard) not started — see §F below.** This document
+was originally a planning-only trace-and-diagnose pass over the existing
+`network_mode` feature, followed by a phased implementation plan for a new
+**Local Network Override** capability: when an admin manually re-enables a
+disabled adapter (Ethernet or Wi-Fi) directly in Windows, the agent should stop
+fighting that change until the next reboot, instead of silently reverting it on
+the next WebSocket reconnect.
 
 Written 2026-10-16. Revised 2026-10-16 (Revision 2 — MVP-ready) after a second
 pass that corrected three design risks in the original Phase 2 (see §1.8 below):
@@ -13,7 +15,9 @@ false-positive override detection, directional MVP scope, and reboot-detection
 reliability. Phase 1 (§1.1–§1.7) is unchanged from the first pass — it was
 re-verified against the repository, not re-derived — and still only corrected
 where the revision review found it under-specified. Phase 2 (everything after
-§1.8) is fully replaced.
+§1.8) is fully replaced. M1–M4 then implemented 2026-10-16 (same day) per the
+Revision 2 plan with no further design changes — see §F for the as-built delta
+against each milestone's description below.
 
 See also `SESSION_MEMORY.md`'s 2026-10-16 entry (the related "full reinstall
 silently resets desired_network_mode" finding) and
@@ -786,3 +790,62 @@ assumed solved.
   robustness (inherited, pre-existing limitation, not this feature's to fix);
   a sequence/generation identifier for cross-message ordering (assessed and
   found unnecessary for this MVP, per §A); the dashboard badge (M6).
+
+### F. Implementation status (as-built, updated 2026-10-16)
+
+**M1–M4 implemented and tested the same day as this revision, no design
+deviation from §C above.** Not yet committed to git as of this writing — still
+in the working tree. M5 and M6 not started.
+
+| Milestone | Status | Files touched |
+|---|---|---|
+| M1 — protocol field | Done | `server/hub.go` (`OutgoingMessage.Explicit`, set in `SetNetworkMode`); `agent/cmdqueue.go` (new `parseNetworkModeCommand`); `agent/network.go` (signature) |
+| M2 — detector | Done | `agent/networkoverride.go` (new): `startNetworkOverrideWatch`/`pollAdapterOnce`, `markSelfInitiated`/`consumeSelfInitiated` |
+| M3 — persistence + reboot detection | Done | `agent/networkoverride.go` (same file); `agent/config.go` (new `overrideFile` var); `agent/main.go` (`initNetworkOverride()` call at startup) |
+| M4 — reconciliation gate | Done | `agent/network.go` (`reconcileNetworkMode` calls the new pure `applyNetworkOverrideGate`, in `agent/networkoverride.go`) |
+| M5 — server sync | Not started | — |
+| M6 — dashboard | Not started | — |
+
+**One implementation detail resolved during the build, not anticipated in
+§C's text:** `windows.GetTickCount64()` does not exist in this repository's
+pinned `golang.org/x/sys` version (`v0.41.0`) — confirmed by grep against the
+module cache, not assumed. M3 instead binds `kernel32.dll`'s `GetTickCount64`
+directly via `syscall.NewLazyDLL`, the same idiom `internal/winapi/window.go`
+and `killverify.go` already use for other Win32 calls. No new dependency
+either way; the plan's reliability argument (monotonic, no tolerance window
+needed) is unaffected.
+
+**Testability additions beyond §C's text**, kept deliberately minimal and
+consistent with the plan's own "prefer the simplest correct approach" rule:
+- `agent/networkoverride.go` exposes two swappable package-level func vars,
+  `adapterStatusFn` (wraps `getAdapterStatus`) and `nowBootTickMs` (wraps
+  `currentBootTickMs`) — tests substitute fakes for these instead of spawning
+  real PowerShell or depending on actual system uptime. Production code never
+  touches them; they're always left at their real-function default.
+- M4's decision logic was extracted into a pure function,
+  `applyNetworkOverrideGate(explicit, ov, wifiName, ethName, needDisableWifi,
+  needDisableEth) (outNeedDisableWifi, outNeedDisableEth, deferredAdapter,
+  shouldClear)`, in `agent/networkoverride.go`. `reconcileNetworkMode` itself
+  only gained one function call plus one conditional side effect
+  (`clearNetworkOverride`) — the additive, single-function-diff rollback
+  shape §C's M4 entry asked for is preserved; the pure function is what makes
+  the decision itself unit-testable without mocking the OS layer.
+
+**Test coverage added** (all passing — `go test ./...` clean in both
+modules): `server/networkmode_explicit_test.go` (3 tests — M1's `omitempty`
+wire behavior and `SetNetworkMode`'s explicit flag), `agent/cmdqueue_test.go`
+(+1 test — `parseNetworkModeCommand` extraction), `agent/networkoverride_test.go`
+(23 tests — detector baseline/confirm/self-initiated/scope-boundary behavior,
+the gate function's full precedence matrix, file persistence round-trip and
+corruption handling, and both reboot-detection branches). This satisfies M4's
+milestone gate from §C (test cases 1, 6, 7, 8, 10, 12) without ever calling
+real PowerShell or touching a real network adapter from a test.
+
+**Known gap, not yet covered by any test**: the end-to-end path from a real
+`reconcileNetworkMode` call through actual `Get-NetAdapter`/`Enable-/Disable-
+NetAdapter` execution has no automated test, before or after this feature —
+that function has never had unit tests, and this change deliberately did not
+introduce OS-call mocking broad enough to add one, matching M4's "keep this
+change strictly additive" risk note. Manual verification on a real Windows
+PC (or a VM with two adapters named to match `config.go`'s defaults) is still
+needed before this ships to the fleet.
