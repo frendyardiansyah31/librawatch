@@ -14,11 +14,13 @@ type Config struct {
 	} `yaml:"server"`
 
 	Auth struct {
-		Token         string   `yaml:"token"`          // WebSocket token for agents (empty = disabled)
-		AdminCIDRs    []string `yaml:"admin_cidrs"`    // IP ranges allowed to access dashboard/API (empty = all)
-		AdminUsername string   `yaml:"admin_username"` // dashboard login username (empty = auth disabled)
-		AdminPassword string   `yaml:"admin_password"` // dashboard login password
-		MCPToken      string   `yaml:"mcp_token"`      // bearer token for /mcp endpoint (empty = disabled)
+		Token         string   `yaml:"token"`           // WebSocket token for agents (empty = disabled)
+		AdminCIDRs    []string `yaml:"admin_cidrs"`     // IP ranges allowed to access dashboard/API (empty = all)
+		AdminUsername string   `yaml:"admin_username"`  // dashboard login username (empty = auth disabled)
+		AdminPassword string   `yaml:"admin_password"`  // dashboard login password
+		MCPToken      string   `yaml:"mcp_token"`       // bearer token for /mcp endpoint (empty = disabled)
+		KioskAPIToken string   `yaml:"kiosk_api_token"` // Next.js -> /api/v1/kiosks (empty = rejected)
+		KioskPCToken  string   `yaml:"kiosk_pc_token"`  // kiosk app -> /api/v1/kiosk-heartbeat (empty = rejected)
 	} `yaml:"auth"`
 
 	Database struct {
@@ -80,6 +82,8 @@ auth:
   admin_username: ""    # username login dashboard (kosong = auth nonaktif)
   admin_password: ""    # password login dashboard
   mcp_token: ""          # bearer token untuk endpoint /mcp (kosong = nonaktif)
+  kiosk_api_token: ""    # token Next.js untuk /api/v1/kiosks (kosong = ditolak)
+  kiosk_pc_token: ""     # token app kiosk untuk heartbeat (kosong = ditolak, harus beda)
 
 database:
   path: "./data/library.db"

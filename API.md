@@ -242,6 +242,53 @@ untuk `floor`/`hostname` karena keduanya kolom free-text di `agents` (sama seper
 /api/agents/:id`) — tidak ada enum untuk divalidasi, nilai apa pun yang tidak match cukup
 menghasilkan array kosong.
 
+## Kiosk PC resepsionis (`server/kiosk.go`)
+
+Tidak pakai login dashboard. Pakai `Authorization: Bearer <token>` dengan dua token di `config.yaml`:
+`auth.kiosk_api_token` (Next.js) dan `auth.kiosk_pc_token` (app kiosk). Token kosong = selalu `401`.
+Kalau keduanya diisi sama, API management dimatikan.
+
+| Method | Path | Token | `admin_cidrs` | Fungsi |
+|---|---|---|---|---|
+| POST | `/api/v1/kiosk-heartbeat` | PC | tidak | PC lapor status, terima config dan command. Dipanggil tiap 5 detik |
+| GET | `/api/v1/kiosks` | API | ya | Daftar PC, status, config, command terakhir |
+| PUT | `/api/v1/kiosks/:name/config` | API | ya | Simpan config |
+| POST | `/api/v1/kiosks/:name/command` | API | ya | Buat command |
+
+`:name` = nama komputer Windows, tidak case-sensitive (disimpan huruf besar). PC muncul sendiri setelah
+heartbeat pertama; `404` kalau belum pernah.
+
+**Heartbeat**
+
+```json
+{"pcName":"RECEPTION-01","appVersion":"1.1.0","appliedVersion":1,
+ "url":"https://checkin-library.uiii.ac.id/","browserRunning":true,"configError":"",
+ "commandResult":{"id":"<commandId>","ok":true,"error":""}}
+```
+
+```json
+{"config":{"version":2,"enabled":true,"url":"https://checkin-library.uiii.ac.id/","idleSeconds":360},
+ "command":{"id":"<commandId>","name":"reopen_browser"}}
+```
+
+- `config` = `null` sampai config pertama disimpan. `command` = `null` kalau tidak ada.
+- `commandResult` opsional, hanya diterima untuk command yang sudah `delivered` dengan `id` yang cocok.
+- Fragment di `url` (`#...`) dibuang sebelum disimpan.
+
+**Config**: `{"enabled":true,"url":"https://...","idleSeconds":360,"requestedBy":"admin"}` ke `{"configVersion":2}`.
+`url` harus `https`, tanpa fragment dan userinfo, host-nya ada di setting `kiosk_allowed_hosts`
+(JSON array, default `["checkin-library.uiii.ac.id"]`, ubah lewat `POST /api/settings`). `idleSeconds` 10-86400.
+
+**Command**: `{"name":"reopen_browser"|"restart_app","requestedBy":"admin"}` ke
+`{"commandId","status":"pending","expiresAt"}`. `409` kalau masih ada yang `pending`.
+
+Status command: `pending`, `delivered`, `ok`, `error`, `expired`. Command dikirim paling banyak sekali:
+kalau balasan heartbeat hilang, statusnya tetap `delivered` dan harus dibuat ulang manual. `pending` lebih
+dari 60 detik jadi `expired`. `online` = heartbeat dalam 20 detik terakhir.
+
+Perubahan config dan command tercatat di audit log (`kiosk_config`, `kiosk_command`). Belum ada endpoint
+untuk menghapus PC; baris lama harus dihapus langsung dari tabel `kiosk_pcs`.
+
 ## MCP (Model Context Protocol) — untuk OpenClaw/bot, bukan dashboard
 
 | Method | Path | Fungsi |

@@ -519,6 +519,30 @@ func (db *DB) migrate() error {
 		PRIMARY KEY (agent_id, identity_key)
 	);
 	CREATE INDEX IF NOT EXISTS idx_software_inventory_key ON software_inventory(identity_key);
+
+	-- Reception check-in PCs (server/kiosk.go), keyed by computer name.
+	-- Deliberately not linked to agents: the kiosk app polls on its own.
+	-- config_version 0 means "not managed yet", and the PC keeps its local settings.
+	CREATE TABLE IF NOT EXISTS kiosk_pcs (
+		name            TEXT PRIMARY KEY,
+		enabled         INTEGER NOT NULL DEFAULT 1,
+		target_url      TEXT    NOT NULL DEFAULT '',
+		idle_seconds    INTEGER NOT NULL DEFAULT 360,
+		config_version  INTEGER NOT NULL DEFAULT 0,
+		updated_by      TEXT    NOT NULL DEFAULT '',
+		updated_at      TEXT    NOT NULL DEFAULT '',
+		last_seen_at    TEXT    NOT NULL DEFAULT '',
+		applied_version INTEGER NOT NULL DEFAULT 0,
+		reported_url    TEXT    NOT NULL DEFAULT '',
+		browser_running INTEGER NOT NULL DEFAULT 0,
+		app_version     TEXT    NOT NULL DEFAULT '',
+		config_error    TEXT    NOT NULL DEFAULT '',
+		command         TEXT    NOT NULL DEFAULT '',
+		command_id      TEXT    NOT NULL DEFAULT '',
+		command_status  TEXT    NOT NULL DEFAULT '',
+		command_error   TEXT    NOT NULL DEFAULT '',
+		command_at      TEXT    NOT NULL DEFAULT ''
+	);
 	`)
 	if err != nil {
 		return err
@@ -1542,6 +1566,7 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		"wol_networks":          string(wolNetworksJSON),
 		"wifi_target_ssids":     string(wifiTargetSSIDsJSON),
 		"wifi_allowed_ssids":    string(wifiAllowedSSIDsJSON),
+		kioskAllowedHostsKey:    `["checkin-library.uiii.ac.id"]`,
 	}
 
 	for k, v := range defaults {
@@ -1556,6 +1581,141 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// ─── Kiosk PC Queries ──────────────────────────────────────────────────────
+
+type KioskPC struct {
+	Name           string
+	Enabled        bool
+	TargetURL      string
+	IdleSeconds    int
+	ConfigVersion  int
+	UpdatedBy      string
+	LastSeen       time.Time
+	AppliedVersion int
+	ReportedURL    string
+	BrowserRunning bool
+	AppVersion     string
+	ConfigError    string
+	Command        string
+	CommandID      string
+	CommandStatus  string
+	CommandError   string
+	CommandAt      time.Time
+}
+
+const kioskColumns = `name, enabled, target_url, idle_seconds, config_version, updated_by,
+	last_seen_at, applied_version, reported_url, browser_running, app_version, config_error,
+	command, command_id, command_status, command_error, command_at`
+
+func scanKioskPC(row interface{ Scan(...any) error }) (KioskPC, error) {
+	var p KioskPC
+	var lastSeen, commandAt string
+	err := row.Scan(&p.Name, &p.Enabled, &p.TargetURL, &p.IdleSeconds, &p.ConfigVersion, &p.UpdatedBy,
+		&lastSeen, &p.AppliedVersion, &p.ReportedURL, &p.BrowserRunning, &p.AppVersion, &p.ConfigError,
+		&p.Command, &p.CommandID, &p.CommandStatus, &p.CommandError, &commandAt)
+	p.LastSeen = parseDBTime(lastSeen)
+	p.CommandAt = parseDBTime(commandAt)
+	return p, err
+}
+
+// RecordKioskHeartbeat stores what the PC reported (creating the row on first
+// contact), records a command result, and claims a pending command not older
+// than cutoff. claimed is true at most once per command: it is marked delivered
+// before the reply is sent, so a lost reply is never retried.
+func (db *DB) RecordKioskHeartbeat(hb kioskHeartbeat, now, cutoff time.Time) (pc KioskPC, claimed bool, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return pc, false, err
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec(`
+		INSERT INTO kiosk_pcs (name, last_seen_at, applied_version, reported_url, browser_running, app_version, config_error)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			last_seen_at = excluded.last_seen_at, applied_version = excluded.applied_version,
+			reported_url = excluded.reported_url, browser_running = excluded.browser_running,
+			app_version = excluded.app_version, config_error = excluded.config_error`,
+		hb.PCName, fmtTime(now), hb.AppliedVersion, hb.URL, hb.BrowserRunning, hb.AppVersion, hb.ConfigError,
+	); err != nil {
+		return pc, false, err
+	}
+
+	if r := hb.CommandResult; r != nil {
+		status := "error"
+		if r.OK {
+			status = "ok"
+		}
+		if _, err = tx.Exec(`UPDATE kiosk_pcs SET command_status = ?, command_error = ?
+			WHERE name = ? AND command_id = ? AND command_status = 'delivered'`,
+			status, r.Error, hb.PCName, r.ID); err != nil {
+			return pc, false, err
+		}
+	}
+
+	res, err := tx.Exec(`UPDATE kiosk_pcs SET command_status = 'delivered'
+		WHERE name = ? AND command_status = 'pending' AND command_at >= ?`, hb.PCName, fmtTime(cutoff))
+	if err != nil {
+		return pc, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return pc, false, err
+	}
+
+	if pc, err = scanKioskPC(tx.QueryRow(`SELECT `+kioskColumns+` FROM kiosk_pcs WHERE name = ?`, hb.PCName)); err != nil {
+		return pc, false, err
+	}
+	return pc, n == 1, tx.Commit()
+}
+
+func (db *DB) ListKioskPCs() ([]KioskPC, error) {
+	rows, err := db.Query(`SELECT ` + kioskColumns + ` FROM kiosk_pcs ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []KioskPC
+	for rows.Next() {
+		pc, err := scanKioskPC(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, pc)
+	}
+	return result, rows.Err()
+}
+
+func (db *DB) KioskPCExists(name string) (bool, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM kiosk_pcs WHERE name = ?`, name).Scan(&n)
+	return n > 0, err
+}
+
+// SetKioskConfig saves the desired config and returns its new version.
+func (db *DB) SetKioskConfig(name string, enabled bool, targetURL string, idleSeconds int, by string, now time.Time) (int, error) {
+	var version int
+	err := db.QueryRow(`UPDATE kiosk_pcs SET enabled = ?, target_url = ?, idle_seconds = ?,
+		config_version = config_version + 1, updated_by = ?, updated_at = ?
+		WHERE name = ? RETURNING config_version`,
+		enabled, targetURL, idleSeconds, by, fmtTime(now), name).Scan(&version)
+	return version, err
+}
+
+// SetKioskCommand puts a command in the PC's single slot. It returns false when
+// a pending command newer than cutoff already occupies it.
+func (db *DB) SetKioskCommand(name, command, id string, now, cutoff time.Time) (bool, error) {
+	res, err := db.Exec(`UPDATE kiosk_pcs
+		SET command = ?, command_id = ?, command_status = 'pending', command_error = '', command_at = ?
+		WHERE name = ? AND NOT (command_status = 'pending' AND command_at >= ?)`,
+		command, id, fmtTime(now), name, fmtTime(cutoff))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // ─── Audit Log Queries ─────────────────────────────────────────────────────

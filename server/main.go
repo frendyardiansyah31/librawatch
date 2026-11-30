@@ -310,6 +310,9 @@ func main() {
 	RegisterCommandRoutes(apiV1, db, hub, deployer)
 	RegisterSoftwareRoutes(apiV1, db, deployer)
 
+	// Reception kiosk PCs: own bearer tokens, not the dashboard session.
+	RegisterKioskRoutes(r, db, cfg.Auth.KioskAPIToken, cfg.Auth.KioskPCToken, adminMiddleware)
+
 	// /mcp exposes MCP tools (e.g. get_online_pcs) for machine clients like
 	// OpenClaw. Protected by a static bearer token, same pattern as the
 	// WebSocket agent token above (empty = disabled).
