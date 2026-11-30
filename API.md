@@ -276,8 +276,13 @@ heartbeat pertama; `404` kalau belum pernah.
 - Fragment di `url` (`#...`) dibuang sebelum disimpan.
 
 **Config**: `{"enabled":true,"url":"https://...","idleSeconds":360,"requestedBy":"admin"}` ke `{"configVersion":2}`.
-`url` harus `https`, tanpa fragment dan userinfo, host-nya ada di setting `kiosk_allowed_hosts`
-(JSON array, default `["checkin-library.uiii.ac.id"]`, ubah lewat `POST /api/settings`). `idleSeconds` 10-86400.
+`url` tanpa fragment dan userinfo, dan harus terdaftar di setting `kiosk_allowed_hosts` (JSON array,
+default `["checkin-library.uiii.ac.id"]`, ubah lewat `POST /api/settings`). Isi entry:
+
+- `"nama.host"` mengizinkan `https` di host itu.
+- `"http://host:port"` mengizinkan `http` biasa, hanya untuk host dan port itu. Untuk server LAN tanpa TLS.
+
+`POST /api/settings` mengganti seluruh array, jadi kirim semua entry sekaligus. `idleSeconds` 10-86400.
 
 **Command**: `{"name":"reopen_browser"|"restart_app","requestedBy":"admin"}` ke
 `{"commandId","status":"pending","expiresAt"}`. `409` kalau masih ada yang `pending`.

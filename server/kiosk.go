@@ -325,25 +325,31 @@ func kioskAllowedHosts(db *DB) ([]string, error) {
 	return hosts, nil
 }
 
-// validateKioskURL accepts only an https page on an allowed host. A fragment is
-// rejected because the kiosk app appends its own check-in token there.
-func validateKioskURL(raw string, allowedHosts []string) error {
+// validateKioskURL accepts only a page listed in kiosk_allowed_hosts. An entry
+// is either a host name, which allows https on that host, or "http://host:port",
+// which allows plain http for exactly that address (a LAN server without TLS).
+// A fragment is rejected because the kiosk app appends its own check-in token there.
+func validateKioskURL(raw string, allowed []string) error {
 	if len(raw) == 0 || len(raw) > kioskMaxURL || strings.ContainsAny(raw, " \t\r\n\"") {
 		return errors.New("invalid url")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return errors.New("url must be an absolute https url")
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return errors.New("url must be an absolute http or https url")
 	}
 	if u.User != nil || strings.Contains(raw, "#") {
 		return errors.New("url must not contain user info or a fragment")
 	}
-	for _, host := range allowedHosts {
-		if strings.EqualFold(u.Hostname(), host) {
+	for _, entry := range allowed {
+		if address, plain := strings.CutPrefix(entry, "http://"); plain {
+			if u.Scheme == "http" && strings.EqualFold(u.Host, strings.TrimSuffix(address, "/")) {
+				return nil
+			}
+		} else if u.Scheme == "https" && strings.EqualFold(u.Hostname(), entry) {
 			return nil
 		}
 	}
-	return errors.New("url host is not in kiosk_allowed_hosts")
+	return errors.New("url is not allowed: add it to kiosk_allowed_hosts (plain http needs an \"http://host:port\" entry)")
 }
 
 func bindKioskJSON(c *gin.Context, into any) bool {

@@ -169,6 +169,27 @@ func TestKioskConfigValidation(t *testing.T) {
 	}
 }
 
+func TestValidateKioskURL(t *testing.T) {
+	allowed := []string{"checkin.example.org", "http://10.0.0.5:3002"}
+	cases := map[string]bool{
+		"https://checkin.example.org/lobby": true,
+		"http://10.0.0.5:3002":              true,
+		"http://10.0.0.5:3002/visitor":      true,
+		"http://checkin.example.org/":       false, // host entries are https only
+		"https://10.0.0.5:3002/":            false, // http entries are http only
+		"http://10.0.0.5/":                  false, // other port
+		"http://10.0.0.5:8080/":             false,
+		"http://10.0.0.50:3002/":            false,
+		"ftp://10.0.0.5:3002/":              false,
+		"http://10.0.0.5:3002/#k=x":         false,
+	}
+	for raw, want := range cases {
+		if got := validateKioskURL(raw, allowed) == nil; got != want {
+			t.Errorf("%s: allowed = %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestKioskCommandDeliveredOnce(t *testing.T) {
 	r, _ := kioskTestRouter(t, testAPIToken, testPCToken)
 	heartbeat(t, r, `{"pcName":"PC-1"}`)
