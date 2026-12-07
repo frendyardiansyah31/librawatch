@@ -271,6 +271,15 @@ func (d *Deployer) dispatch(agentID string, job *DeployJob, attempt int) bool {
 		} else {
 			msg.Checksum = sum
 		}
+	case "agent_update":
+		sum, err := d.fileChecksum(job.Payload)
+		if err != nil {
+			// Never replace an agent with something that cannot be verified.
+			slog.Warn("agent update not dispatched: checksum failed", "job_id", job.ID, "error", err)
+			return false
+		}
+		msg.Filename = job.Payload
+		msg.Checksum = sum
 	case "deepfreeze":
 		msg.Action = job.Payload // thaw / freeze / query_df
 		msg.Password = job.Args  // optional DF password

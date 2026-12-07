@@ -30,6 +30,7 @@ var serialCommandTypes = map[string]bool{
 	"msiexec_uninstall": true,
 	"quiet_uninstall":   true,
 	"install_ssh":       true,
+	"agent_update":      true,
 }
 
 type incomingCommand struct {
@@ -153,6 +154,8 @@ func runCommandHandler(agentID string, cmd incomingCommand) {
 		executeQuietUninstall(agentID, cmd.Raw)
 	case "file_deploy":
 		deployFile(agentID, cmd.Raw)
+	case "agent_update":
+		updateAgent(agentID, cmd.Raw)
 	case "deepfreeze":
 		handleDeepFreeze(agentID, cmd.Raw)
 	case "install_ssh":

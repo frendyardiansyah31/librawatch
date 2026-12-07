@@ -161,6 +161,13 @@
               </button>
               <button
                 class="inner-tab"
+                data-dtab="update"
+                onclick="showDTab('update')"
+              >
+                Update Agent
+              </button>
+              <button
+                class="inner-tab"
                 data-dtab="deepfreeze"
                 onclick="showDTab('deepfreeze')"
               >
@@ -232,6 +239,29 @@
                 disabled
               >
                 ▶ Deploy File
+              </button>
+            </div>
+
+            <div id="dtab-update" class="deploy-tab">
+              <div id="agent-build-info" role="status"></div>
+              <label for="agent-build-input">Pilih agent.exe baru (opsional):</label>
+              <input
+                type="file"
+                id="agent-build-input"
+                accept=".exe"
+                onchange="uploadAgentBuild()"
+              />
+              <p style="font-size:12px;color:var(--muted);margin:4px 0 8px">
+                PC yang gagal tersambung dengan versi baru otomatis kembali ke versi lama.
+                PC Deep Freeze harus di-thaw dulu.
+              </p>
+              <button
+                class="btn-primary"
+                id="btn-agent-update"
+                onclick="submitAgentUpdate()"
+                disabled
+              >
+                ▶ Update Agent
               </button>
             </div>
 

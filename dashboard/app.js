@@ -626,6 +626,79 @@ function showDTab(name) {
   document.querySelectorAll('.inner-tab').forEach(el => el.classList.remove('active'));
   document.getElementById('dtab-' + name).classList.add('active');
   document.querySelector(`.inner-tab[data-dtab="${name}"]`).classList.add('active');
+  if (name === 'update') loadAgentBuild();
+}
+
+// ── Update Agent ───────────────────────────────────────────────────────────
+let agentBuild = null; // the agent.exe currently on the server
+
+// Agents that report "version+hash" understand agent_update.
+const canSelfUpdate = ag => (ag.agent_version || '').includes('+');
+
+function buildState(ag) {
+  if (!agentBuild) return '';
+  if (!canSelfUpdate(ag)) return 'update manual dulu';
+  return ag.agent_version.endsWith('+' + agentBuild.sha) ? 'terbaru' : 'versi lama';
+}
+
+async function loadAgentBuild() {
+  const info   = document.getElementById('agent-build-info');
+  const button = document.getElementById('btn-agent-update');
+  try {
+    const r = await api('GET', '/agent-build');
+    agentBuild = r.exists ? r : null;
+    info.textContent = r.exists
+      ? `agent.exe di server: ${r.sha}, ${(r.size / 1048576).toFixed(1)} MB, diupload ${new Date(r.uploaded_at).toLocaleString('id-ID')}`
+      : 'Belum ada agent.exe di server.';
+  } catch (e) {
+    agentBuild = null;
+    info.textContent = 'Gagal membaca agent.exe di server: ' + e.message;
+  }
+  button.disabled = !agentBuild;
+  renderDeployAgentList();
+}
+
+async function uploadAgentBuild() {
+  const input = document.getElementById('agent-build-input');
+  const info  = document.getElementById('agent-build-info');
+  const file  = input.files[0];
+  if (!file) return;
+  if (file.name.toLowerCase() !== 'agent.exe') {
+    input.value = '';
+    info.textContent = `✗ Nama file harus agent.exe, bukan ${file.name}.`;
+    return;
+  }
+  document.getElementById('btn-agent-update').disabled = true;
+  info.textContent = 'Mengupload agent.exe…';
+  try {
+    const fd = new FormData();
+    fd.append('file', file, 'agent.exe');
+    await api('POST', '/upload', fd);
+    await loadAgentBuild();
+  } catch (e) {
+    input.value = '';
+    info.textContent = `✗ Gagal upload: ${e.message}`;
+  }
+}
+
+async function submitAgentUpdate() {
+  const selected = allAgents.filter(a => deployTargets.has(a.id));
+  if (!selected.length) { alert('Pilih minimal satu PC terlebih dahulu.'); return; }
+  const targets = selected.filter(canSelfUpdate).map(a => a.id);
+  const skipped = selected.length - targets.length;
+  if (!targets.length) { alert('PC terpilih masih agent lama. Update manual sekali dulu.'); return; }
+  const note = skipped ? `\n${skipped} PC dilewati karena agent-nya masih lama.` : '';
+  if (!confirm(`Update agent di ${targets.length} PC?${note}`)) return;
+
+  try {
+    const job = await api('POST', '/deploy', {
+      type: 'agent_update', payload: 'agent.exe', targets, ...deployAdvancedFields(),
+    });
+    loadDeployHistory();
+    startJobPoller(job.id);
+  } catch (e) {
+    alert('Gagal: ' + e.message);
+  }
 }
 
 function renderDeployAgentList() {
@@ -642,6 +715,7 @@ function renderDeployAgentList() {
       <span class="dot ${ag.status === 'online' ? 'online' : 'offline'}"></span>
       <span>${esc(ag.hostname)}</span>
       <span class="ip">${esc(ag.ip)}</span>
+      <span class="ip">${buildState(ag)}</span>
     </label>`).join('');
 }
 

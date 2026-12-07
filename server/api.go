@@ -81,6 +81,11 @@ func validateDeployRequest(typ, payload, args string) error {
 			return fmt.Errorf("args contains invalid characters")
 		}
 
+	case "agent_update":
+		if payload != agentBuildFile {
+			return fmt.Errorf("agent_update payload must be %s", agentBuildFile)
+		}
+
 	case "deepfreeze":
 		allowed := map[string]bool{"thaw": true, "freeze": true, "query_df": true}
 		if !allowed[payload] {
@@ -137,6 +142,9 @@ func bumpPolicyVersionAndBroadcast(db *DB, hub *Hub) {
 	}
 	hub.BroadcastPolicyUpdate()
 }
+
+// agentBuildFile is the uploaded binary that agent_update jobs install.
+const agentBuildFile = "agent.exe"
 
 // defaultDeployExpiry applies to POST /api/deploy when expire_at is empty.
 const defaultDeployExpiry = 24 * time.Hour
@@ -826,6 +834,22 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"job": job, "results": results})
+	})
+
+	api.GET("/agent-build", func(c *gin.Context) {
+		info, err := os.Stat(filepath.Join(uploadsPath, agentBuildFile))
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"exists": false})
+			return
+		}
+		sum, err := deployer.fileChecksum(agentBuildFile)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"exists": true, "sha": sum[:8], "size": info.Size(), "uploaded_at": info.ModTime(),
+		})
 	})
 
 	api.POST("/upload", func(c *gin.Context) {

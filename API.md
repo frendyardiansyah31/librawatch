@@ -203,6 +203,7 @@ dan `skipped_offline`. PC yang masih online 7 menit setelah command memunculkan 
 | Method | Path | Fungsi |
 |---|---|---|
 | POST | `/api/deploy` | Buat deploy job baru ke satu/banyak PC (body: `type`, `payload`, `args`, `targets[]`). `expire_at` kosong = kedaluwarsa 24 jam |
+| GET | `/api/agent-build` | Info `agent.exe` di folder uploads (`exists`, `sha`, `size`, `uploaded_at`). Job `type: "agent_update"`, `payload: "agent.exe"` memasang file itu di PC target |
 | GET | `/api/deploy` | List semua deploy job, dengan `summary` (jumlah PC per status) |
 | GET | `/api/deploy/:id` | Detail 1 job + hasil per PC |
 | DELETE | `/api/deploy/:id` | Cancel deploy job |

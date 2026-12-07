@@ -395,6 +395,7 @@ func runSession(ctx context.Context, conn *websocket.Conn, agentID string) error
 		return fmt.Errorf("initial metrics: %w", err)
 	}
 	replayPendingResults()
+	onServerConnected()
 	sendPolicyVersionCheck(agentID)
 
 	done := make(chan error, 1)
@@ -469,7 +470,7 @@ func handleServerMessage(agentID string, data []byte) {
 	// deduplicates by job_id and rejects expired commands (see cmdqueue.go).
 	// Never execute these straight from the read loop.
 	case "exec", "winget", "msiexec_uninstall", "quiet_uninstall", "file_deploy",
-		"deepfreeze", "install_ssh", "network_mode":
+		"deepfreeze", "install_ssh", "network_mode", "agent_update":
 		submitCommand(agentID, msgType, msg)
 
 	// Fast / read-only / idempotent — safe to run as their own goroutines.

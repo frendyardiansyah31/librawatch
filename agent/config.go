@@ -14,7 +14,6 @@ const (
 	meshIDFile               = `C:\LibraryAgent\mesh_id.txt`
 	tokenFile                = `C:\LibraryAgent\token.txt`
 	agentLogFile             = `C:\LibraryAgent\agent.log`
-	selfUpdateCheckpointFile = `C:\LibraryAgent\pending_self_update.json`
 	defaultServer            = "ws://10.5.39.86:8080/ws"
 )
 
@@ -22,6 +21,10 @@ const (
 // the real C:\LibraryAgent shared with a running LibraryAgent service
 // (same rationale as policyCacheFile).
 var (
+	selfUpdateCheckpointFile = `C:\LibraryAgent\pending_self_update.json`
+	agentUpdateFile          = `C:\LibraryAgent\pending_agent_update.json`
+	connectedMarkerFile      = `C:\LibraryAgent\connected.ok`
+
 	pendingAcksFile   = `C:\LibraryAgent\pending_acks.json`
 	completedJobsFile = `C:\LibraryAgent\completed_jobs.json`
 	overrideFile      = `C:\LibraryAgent\network_override.json`
