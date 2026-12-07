@@ -506,7 +506,8 @@ func (h *Hub) handleMetrics(c *Client, msg *IncomingMessage) {
 		wasOffline := false
 		if h.alerter != nil {
 			existing, _ := h.db.GetAgentByID(msg.AgentID)
-			wasOffline = existing != nil && existing.Status == "offline"
+			wasOffline = existing != nil && existing.Status == "offline" &&
+				!h.db.WasAutoShutdown(msg.AgentID, existing.LastSeen)
 		}
 
 		c.agentID = msg.AgentID

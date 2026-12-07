@@ -754,6 +754,22 @@
           </section>
 
           <section>
+            <h3>Auto Shutdown</h3>
+            <div class="form-row-check">
+              <input id="s-as-enabled" type="checkbox" />
+              <label for="s-as-enabled">Matikan PC di luar jam operasional (peringatan 5 menit)</label>
+            </div>
+            <div class="form-row">
+              <label>Toleransi sebelum buka (menit)</label>
+              <input id="s-as-grace" type="number" min="0" max="180" />
+            </div>
+            <div class="form-row">
+              <label>Jam operasional (WIB). Hari tidak dicentang = tutup</label>
+              <div id="as-days"></div>
+            </div>
+          </section>
+
+          <section>
             <h3>Wake-on-LAN</h3>
             <div class="form-row-check">
               <input id="s-wol-enabled" type="checkbox" />

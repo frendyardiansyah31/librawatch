@@ -319,12 +319,38 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			MeshID      *string `json:"mesh_id"`
 			DeviceGroup *string `json:"device_group"`
 			Floor       *string `json:"floor"`
+			// Reason and until are only read together with the exempt flag.
+			AutoShutdownExempt *bool  `json:"auto_shutdown_exempt"`
+			ExemptReason       string `json:"auto_shutdown_exempt_reason"`
+			ExemptUntil        string `json:"auto_shutdown_exempt_until"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		agentID := c.Param("id")
+		if req.AutoShutdownExempt != nil {
+			if len(req.ExemptReason) > maxExemptReasonLen {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "auto_shutdown_exempt_reason is too long"})
+				return
+			}
+			if _, err := time.Parse("2006-01-02", req.ExemptUntil); req.ExemptUntil != "" && err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "auto_shutdown_exempt_until must be YYYY-MM-DD"})
+				return
+			}
+			if err := db.SetAgentAutoShutdownExempt(agentID, *req.AutoShutdownExempt, req.ExemptReason, req.ExemptUntil); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+			if *req.AutoShutdownExempt {
+				if err := db.CancelPendingAutoShutdown(agentID); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+			}
+			db.InsertAuditLog("auto_shutdown_exempt", agentID,
+				fmt.Sprintf("exempt=%t until=%s reason=%s", *req.AutoShutdownExempt, req.ExemptUntil, req.ExemptReason), c.ClientIP())
+		}
 		if req.MeshID != nil {
 			if err := db.SetAgentMeshID(agentID, *req.MeshID); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -613,6 +639,11 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			}
 		}
 
+		if err := validateAutoShutdownSettings(req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		for k, v := range req {
 			var val string
 			switch tv := v.(type) {
@@ -625,6 +656,18 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 				val = fmt.Sprintf("%v", tv)
 			}
 			if err := db.SetSetting(k, val); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+		}
+
+		for _, k := range []string{settingAutoShutdownEnabled, settingAutoShutdownSchedule, settingAutoShutdownGrace} {
+			if v, ok := req[k]; ok {
+				db.InsertAuditLog("update_setting", k, fmt.Sprintf("%v", v), c.ClientIP())
+			}
+		}
+		if v, ok := req[settingAutoShutdownEnabled]; ok && !parseBoolSetting(fmt.Sprintf("%v", v)) {
+			if err := db.CancelPendingAutoShutdown(""); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}

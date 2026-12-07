@@ -75,6 +75,9 @@ type Agent struct {
 	NetworkModeStatus    string    `json:"network_mode_status"`
 	NetworkModeDetail    string    `json:"network_mode_detail"`
 	NetworkModeUpdatedAt time.Time `json:"network_mode_updated_at"`
+	AutoShutdownExempt       bool   `json:"auto_shutdown_exempt"`
+	AutoShutdownExemptReason string `json:"auto_shutdown_exempt_reason"`
+	AutoShutdownExemptUntil  string `json:"auto_shutdown_exempt_until"` // YYYY-MM-DD, empty = permanent
 }
 
 type AgentWithMetrics struct {
@@ -560,6 +563,9 @@ func (db *DB) migrate() error {
 		{"network_mode_updated_at", "TEXT NOT NULL DEFAULT ''"},
 		{"mac_address", "TEXT NOT NULL DEFAULT ''"},
 		{"floor", "TEXT NOT NULL DEFAULT ''"},
+		{"auto_shutdown_exempt", "INTEGER NOT NULL DEFAULT 0"},
+		{"auto_shutdown_exempt_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"auto_shutdown_exempt_until", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := db.addColumnIfMissing("agents", col.name, col.decl); err != nil {
 			return fmt.Errorf("add column agents.%s: %w", col.name, err)
@@ -701,6 +707,7 @@ func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
 			a.desired_network_mode, a.current_network_mode, a.network_mode_status,
 			a.network_mode_detail, a.network_mode_updated_at,
 			a.mac_address, a.floor,
+			a.auto_shutdown_exempt, a.auto_shutdown_exempt_reason, a.auto_shutdown_exempt_until,
 			COALESCE((SELECT cpu  FROM metrics   WHERE agent_id = a.id ORDER BY recorded_at DESC LIMIT 1), 0.0),
 			COALESCE((SELECT ram  FROM metrics   WHERE agent_id = a.id ORDER BY recorded_at DESC LIMIT 1), 0.0),
 			COALESCE((SELECT name FROM processes WHERE agent_id = a.id ORDER BY recorded_at DESC, cpu DESC LIMIT 1), ''),
@@ -725,6 +732,7 @@ func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
 			&a.DesiredNetworkMode, &a.CurrentNetworkMode, &a.NetworkModeStatus,
 			&a.NetworkModeDetail, &networkModeUpdatedAt,
 			&a.MacAddress, &a.Floor,
+			&a.AutoShutdownExempt, &a.AutoShutdownExemptReason, &a.AutoShutdownExemptUntil,
 			&a.CPU, &a.RAM, &a.TopProcess,
 			&a.InstalledSoftwareCount, &a.RunningProcessCount,
 		); err != nil {
@@ -744,13 +752,15 @@ func (db *DB) GetAgentByID(id string) (*AgentWithMetrics, error) {
 	err := db.QueryRow(
 		`SELECT id, hostname, ip, os, last_seen, mesh_id, status, created_at, agent_version, windows_version, disk_capacity_gb, device_group,
 		 	desired_network_mode, current_network_mode, network_mode_status, network_mode_detail, network_mode_updated_at,
-		 	mac_address, floor
+		 	mac_address, floor,
+		 	auto_shutdown_exempt, auto_shutdown_exempt_reason, auto_shutdown_exempt_until
 		 FROM agents WHERE id = ?`, id,
 	).Scan(&a.ID, &a.Hostname, &a.IP, &a.OS, &lastSeen, &a.MeshID, &a.Status, &createdAt,
 		&a.AgentVersion, &a.WindowsVersion, &a.DiskCapacityGB, &a.DeviceGroup,
 		&a.DesiredNetworkMode, &a.CurrentNetworkMode, &a.NetworkModeStatus,
 		&a.NetworkModeDetail, &networkModeUpdatedAt,
-		&a.MacAddress, &a.Floor)
+		&a.MacAddress, &a.Floor,
+		&a.AutoShutdownExempt, &a.AutoShutdownExemptReason, &a.AutoShutdownExemptUntil)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1561,6 +1571,9 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		"mesh_url":              cfg.MeshCentral.URL,
 		"lease_minutes":         fmt.Sprintf("%d", cfg.Deploy.LeaseMinutes),
 		"default_max_retry":     fmt.Sprintf("%d", cfg.Deploy.DefaultMaxRetry),
+		settingAutoShutdownEnabled:  "false",
+		settingAutoShutdownSchedule: defaultAutoShutdownSchedule,
+		settingAutoShutdownGrace:    "30",
 		"wol_enabled":           strconv.FormatBool(cfg.WoL.Enabled),
 		"wol_port":              fmt.Sprintf("%d", cfg.WoL.Port),
 		"wol_networks":          string(wolNetworksJSON),

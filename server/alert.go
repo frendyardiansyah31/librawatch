@@ -186,6 +186,9 @@ func (a *Alerter) checkOfflineAgents() {
 		if ag.Status != "offline" || !ag.LastSeen.Before(cutoff) {
 			continue
 		}
+		if a.db.WasAutoShutdown(ag.ID, ag.LastSeen) {
+			continue
+		}
 		// Don't re-alert for the same disconnect: skip if last offline alert was after last_seen.
 		last, _ := a.db.GetLastAlert(ag.ID, "offline")
 		if last != nil && last.SentAt.After(ag.LastSeen) {

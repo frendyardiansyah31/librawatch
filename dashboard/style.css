@@ -477,7 +477,14 @@ select.badge {
 .result-status.pending,
 .result-status.running,
 .result-status.expired,
-.result-status.cancelled { color: var(--muted); }
+.result-status.cancelled,
+.result-status.skipped_offline,
+.result-status.skipped_exempt { color: var(--muted); }
+
+.exempt-fields { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.as-day { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.as-day label { display: flex; align-items: center; gap: 6px; min-width: 100px; margin: 0; }
+.as-day input[type="checkbox"] { width: auto; }
 .result-agent  { min-width: 140px; font-family: monospace; }
 .result-output { font-family: monospace; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
 .result-meta   { font-size: 11px; color: var(--muted); flex-shrink: 0; white-space: nowrap; }
@@ -496,6 +503,7 @@ select.badge {
 .alert-badge.blacklisted_app                 { background: #ede9fe; color: #5b21b6; }
 .alert-badge.peripheral_removed              { background: #fee2e2; color: #991b1b; }
 .alert-badge.deploy_failed                   { background: #fee2e2; color: #991b1b; }
+.alert-badge.auto_shutdown_failed            { background: #fee2e2; color: #991b1b; }
 
 .alert-msg  { flex: 1; font-size: 13px; line-height: 1.5; }
 .alert-time { font-size: 11px; color: var(--muted); white-space: nowrap; }

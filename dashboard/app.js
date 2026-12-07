@@ -138,7 +138,8 @@ function barHtml(pct) {
 function alertLabel(type) {
   return { cpu_high:'CPU Tinggi', ram_high:'RAM Tinggi', offline:'Offline',
            recovery:'Online Kembali', blacklisted_app:'Aplikasi Terlarang',
-           peripheral_removed:'Perangkat Terlepas', deploy_failed:'Deploy Gagal' }[type] || type;
+           peripheral_removed:'Perangkat Terlepas', deploy_failed:'Deploy Gagal',
+           auto_shutdown_failed:'Auto Shutdown Gagal' }[type] || type;
 }
 
 function agentName(id) {
@@ -211,6 +212,9 @@ function renderAgents(agents) {
     return;
   }
 
+  // The 10s refresh rebuilds the table; don't wipe an unsaved exception form.
+  if (tbody.querySelector('.exempt-control.dirty')) return;
+
   const prevExpanded = new Set(expandedRows);
   tbody.innerHTML = '';
 
@@ -230,7 +234,7 @@ function renderAgents(agents) {
           onchange="toggleAgentSelected('${esc(ag.id)}', this.checked)">
       </td>
       <td><span class="dot ${ag.status === 'online' ? 'online' : 'offline'}"></span></td>
-      <td><strong>${esc(ag.hostname)}</strong></td>
+      <td><strong>${esc(ag.hostname)}</strong>${exemptBadge(ag)}</td>
       <td style="font-family:monospace;font-size:12px">${esc(ag.ip)}</td>
       <td style="font-family:monospace;font-size:12px">${esc(ag.mac_address || '—')}</td>
       <td>
@@ -425,6 +429,52 @@ async function setNetworkMode(agentID, mode, btn) {
   }
 }
 
+// ── Auto shutdown exception (per PC) ───────────────────────────────────────
+// Same rule as server/autoshutdown.go isExempt: empty "until" is permanent.
+function isExemptNow(ag) {
+  if (!ag || !ag.auto_shutdown_exempt) return false;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  return !ag.auto_shutdown_exempt_until || ag.auto_shutdown_exempt_until >= today;
+}
+
+function exemptBadge(ag) {
+  if (!isExemptNow(ag)) return '';
+  const until = ag.auto_shutdown_exempt_until ? ` (s/d ${ag.auto_shutdown_exempt_until})` : '';
+  const title = (ag.auto_shutdown_exempt_reason || 'Tanpa alasan') + until;
+  return ` <span class="badge badge-priority" title="${esc(title)}">No shutdown</span>`;
+}
+
+function buildExemptControl(ag) {
+  if (!ag) return '<p class="no-data">Data perangkat belum tersedia</p>';
+  const id = esc(ag.id);
+  return `<div class="exempt-control" oninput="this.classList.add('dirty')">
+    <label><input type="checkbox" id="ex-on-${id}" ${ag.auto_shutdown_exempt ? 'checked' : ''}>
+      Kecualikan PC ini dari auto shutdown</label>
+    <div class="exempt-fields">
+      <input type="text" id="ex-reason-${id}" maxlength="200" placeholder="Alasan (opsional)"
+        value="${esc(ag.auto_shutdown_exempt_reason || '')}">
+      <input type="date" id="ex-until-${id}" title="Berlaku sampai (kosong = permanen)"
+        value="${esc(ag.auto_shutdown_exempt_until || '')}">
+      <button class="btn-sm" onclick="saveExempt('${id}')">Simpan</button>
+    </div>
+    <p class="no-data">Hanya berlaku untuk jadwal. Tombol Shutdown manual tetap mematikan PC ini.</p>
+  </div>`;
+}
+
+async function saveExempt(agentID) {
+  try {
+    await api('PATCH', `/agents/${agentID}`, {
+      auto_shutdown_exempt:        document.getElementById('ex-on-' + agentID).checked,
+      auto_shutdown_exempt_reason: document.getElementById('ex-reason-' + agentID).value.trim(),
+      auto_shutdown_exempt_until:  document.getElementById('ex-until-' + agentID).value,
+    });
+    document.getElementById('ex-on-' + agentID).closest('.exempt-control').classList.remove('dirty');
+    await loadAgents();
+  } catch (e) {
+    alert('Gagal menyimpan exception: ' + e.message);
+  }
+}
+
 function buildEventList(events) {
   if (!events || !events.length) return '<p class="no-data">Belum ada event tercatat</p>';
   const rows = events.slice(0, 10).map(e => `
@@ -456,6 +506,8 @@ async function loadAgentDetail(id, tr) {
           ${buildDeviceProfile(ag)}
           <h4 style="margin-top:14px">Mode Jaringan</h4>
           ${buildNetworkModeControl(ag)}
+          <h4 style="margin-top:14px">Auto Shutdown</h4>
+          ${buildExemptControl(ag)}
         </div>
         <div>
           <h4>Proses Aktif (${(procs||[]).length})</h4>
@@ -748,7 +800,7 @@ function renderDeployHistory(jobs) {
     return `
       <div class="job-card">
         <div class="job-card-hdr" onclick="toggleJobCard('${esc(j.id)}')">
-          <span class="badge badge-type">${esc(j.type)}</span>
+          <span class="badge badge-type">${esc(j.created_by === 'auto-shutdown' ? 'auto shutdown' : j.type)}</span>
           <span class="job-payload" title="${esc(j.payload)}">${esc(shortPayload)}</span>
           ${priorityBadge}
           <span class="badge badge-${j.status}">${j.status}</span>
@@ -943,6 +995,31 @@ function removeWolNetwork(i) {
   renderWolNetworks();
 }
 
+// Index = time.Weekday on the server (0 = Sunday); listed Monday first.
+const AS_DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function renderSchedule(schedule) {
+  document.getElementById('as-days').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(day => {
+    const d = schedule.find(x => x.day === day);
+    return `
+      <div class="as-day">
+        <label><input type="checkbox" id="as-on-${day}" ${d ? 'checked' : ''}> ${AS_DAYS[day]}</label>
+        <input type="time" id="as-open-${day}" value="${esc(d ? d.open : '09:00')}">
+        <input type="time" id="as-close-${day}" value="${esc(d ? d.close : '21:00')}">
+      </div>`;
+  }).join('');
+}
+
+function readSchedule() {
+  return [0, 1, 2, 3, 4, 5, 6]
+    .filter(day => document.getElementById('as-on-' + day).checked)
+    .map(day => ({
+      day,
+      open:  document.getElementById('as-open-' + day).value,
+      close: document.getElementById('as-close-' + day).value,
+    }));
+}
+
 async function loadSettings() {
   try {
     const s = await api('GET', '/settings');
@@ -962,6 +1039,11 @@ async function loadSettings() {
     document.getElementById('s-wol-enabled').checked = s.wol_enabled !== 'false';
     document.getElementById('s-wol-port').value      = s.wol_port              || '9';
     meshBaseURL = s.mesh_url || '';
+    document.getElementById('s-as-enabled').checked = s.auto_shutdown_enabled === 'true';
+    document.getElementById('s-as-grace').value     = s.auto_shutdown_open_grace_minutes || '30';
+    try {
+      renderSchedule(JSON.parse(s.auto_shutdown_schedule || '[]'));
+    } catch (_) { renderSchedule([]); }
     try {
       const bl = JSON.parse(s.blacklist || '[]');
       document.getElementById('s-blacklist').value = bl.join('\n');
@@ -1014,6 +1096,9 @@ async function saveSettings() {
       wol_enabled:           document.getElementById('s-wol-enabled').checked,
       wol_port:              wolPort,
       wol_networks:          wolNetworks,
+      auto_shutdown_enabled:            document.getElementById('s-as-enabled').checked,
+      auto_shutdown_open_grace_minutes: document.getElementById('s-as-grace').value,
+      auto_shutdown_schedule:           readSchedule(),
     });
     meshBaseURL = document.getElementById('s-mesh-url').value;
     alert('✓ Pengaturan berhasil disimpan.');

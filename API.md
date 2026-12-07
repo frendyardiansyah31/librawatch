@@ -166,6 +166,28 @@ SYSTEM lewat Task Scheduler sehingga punya akses ini) — kode-nya pakai pola
 selain `mesh_id` yang sudah ada — keduanya sekarang pakai pointer JSON supaya bisa update
 salah satu tanpa mereset yang lain.
 
+### Auto shutdown (`server/autoshutdown.go`)
+Di luar jam operasional, server mengirim `shutdown.exe /s /f /t 300` (peringatan 5 menit) ke PC
+yang online dan tidak dikecualikan. Agent tidak perlu perubahan.
+
+`PATCH /api/agents/:id` menerima exception per PC. `reason` dan `until` hanya dibaca bersama flag-nya:
+```json
+{"auto_shutdown_exempt": true, "auto_shutdown_exempt_reason": "server", "auto_shutdown_exempt_until": "2026-12-31"}
+```
+`until` kosong = permanen. `GET /api/agents` mengembalikan ketiga field itu.
+
+Key di `GET/POST /api/settings`:
+
+| Key | Default | Isi |
+|---|---|---|
+| `auto_shutdown_enabled` | `false` | Mematikan fitur juga membatalkan command yang belum terkirim |
+| `auto_shutdown_open_grace_minutes` | `30` | 0-180, tidak ada sweep sekian menit sebelum buka |
+| `auto_shutdown_schedule` | Sen-Jum 09-21, Sab 09-16 | `[{"day":1,"open":"09:00","close":"21:00"}]`, `day` 0 = Minggu, hari tanpa entry = tutup. Array kosong = tidak pernah jalan |
+
+Riwayat ada di `GET /api/deploy` (`created_by: "auto-shutdown"`), status tambahan `skipped_exempt`
+dan `skipped_offline`. PC yang masih online 7 menit setelah command memunculkan alert
+`auto_shutdown_failed`. Command yang sudah terkirim hanya bisa dibatalkan dengan `shutdown /a`.
+
 ### Audit
 | Method | Path | Fungsi |
 |---|---|---|

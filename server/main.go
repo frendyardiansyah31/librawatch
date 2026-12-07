@@ -247,6 +247,7 @@ func main() {
 	deployer := NewDeployer(db, hub, cfg.Uploads.Path)
 	hub.deployer = deployer
 	go deployer.StartLeaseSweeper()
+	go StartAutoShutdown(db, hub, deployer, alerter)
 
 	catalog := NewCatalog(db)
 	hub.catalog = catalog
