@@ -756,24 +756,34 @@ async function submitInstallSSH() {
   }
 }
 
+// Runs as soon as a file is picked, so there is no separate upload step.
 async function uploadFile() {
   const input  = document.getElementById('file-input');
   const status = document.getElementById('upload-status');
-  if (!input.files.length) { alert('Pilih file terlebih dahulu.'); return; }
+  const button = document.getElementById('btn-deploy-file');
+  const file   = input.files[0];
 
+  // Drop the previous upload first so Deploy can never send the old file.
+  uploadedFile = null;
+  button.disabled = true;
   status.className = '';
-  status.textContent = 'Mengupload…';
+  if (!file) { status.textContent = 'File diupload otomatis setelah dipilih.'; return; }
+
+  status.textContent = `Mengupload ${file.name}…`;
   try {
     const fd = new FormData();
-    fd.append('file', input.files[0]);
+    fd.append('file', file);
     const r = await api('POST', '/upload', fd);
+    if (input.files[0] !== file) return; // another file was picked meanwhile
     uploadedFile = r.filename;
     status.className = 'ok';
-    status.textContent = '✓ ' + r.filename;
-    document.getElementById('btn-deploy-file').disabled = false;
+    status.textContent = `✓ ${r.filename} siap di-deploy`;
+    button.disabled = false;
   } catch (e) {
+    if (input.files[0] !== file) return;
+    input.value = ''; // lets the same file be picked again to retry
     status.className = 'err';
-    status.textContent = '✗ ' + e.message;
+    status.textContent = `✗ Gagal upload ${file.name}: ${e.message}. Pilih file lagi.`;
   }
 }
 

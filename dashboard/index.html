@@ -215,16 +215,14 @@
             </div>
 
             <div id="dtab-file" class="deploy-tab">
-              <label>Upload installer (.exe, .msi, .bat, .ps1):</label>
-              <div class="upload-row">
-                <input
-                  type="file"
-                  id="file-input"
-                  accept=".exe,.msi,.bat,.ps1"
-                />
-                <button class="btn-sm" onclick="uploadFile()">Upload</button>
-              </div>
-              <div id="upload-status"></div>
+              <label for="file-input">Pilih installer (.exe, .msi, .bat, .ps1):</label>
+              <input
+                type="file"
+                id="file-input"
+                accept=".exe,.msi,.bat,.ps1"
+                onchange="uploadFile()"
+              />
+              <div id="upload-status" role="status">File diupload otomatis setelah dipilih.</div>
               <label>Argumen (opsional):</label>
               <input id="file-args" type="text" placeholder="/S /silent" />
               <button
