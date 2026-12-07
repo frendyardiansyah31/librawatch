@@ -794,6 +794,27 @@ async function loadDeployHistory() {
   } catch (e) { console.error(e); }
 }
 
+const DEPLOY_STATE_LABELS = [
+  ['success', 'sukses'], ['error', 'error'], ['failed', 'gagal'], ['running', 'berjalan'],
+  ['pending', 'antre'], ['offline', 'menunggu PC offline'], ['expired', 'kedaluwarsa'],
+  ['cancelled', 'dibatalkan'], ['skipped_offline', 'dilewati (offline)'], ['skipped_exempt', 'dikecualikan'],
+];
+
+function deploySummary(summary = {}) {
+  return DEPLOY_STATE_LABELS
+    .filter(([state]) => summary[state])
+    .map(([state, label]) => `${summary[state]} ${label}`)
+    .join(' · ');
+}
+
+// Why a still-pending target has not received its command yet.
+function pendingReason(agentID) {
+  const agent = allAgents.find(a => a.id === agentID);
+  return agent && agent.status === 'offline'
+    ? 'Menunggu: PC offline'
+    : 'Antre: menunggu giliran di PC ini';
+}
+
 function renderDeployHistory(jobs) {
   const el = document.getElementById('deploy-history');
   if (!jobs.length) {
@@ -813,6 +834,7 @@ function renderDeployHistory(jobs) {
           <span class="badge badge-type">${esc(j.created_by === 'auto-shutdown' ? 'auto shutdown' : j.type)}</span>
           <span class="job-payload" title="${esc(j.payload)}">${esc(shortPayload)}</span>
           ${priorityBadge}
+          <span class="job-summary">${esc(deploySummary(j.summary))}</span>
           <span class="badge badge-${j.status}">${j.status}</span>
           <span style="color:var(--muted);flex-shrink:0">${timeSince(j.created_at)}</span>
           ${cancelBtn}
@@ -860,7 +882,7 @@ async function loadJobResults(id) {
       <div class="result-row">
         <span class="result-status ${r.status}">${r.status}</span>
         <span class="result-agent">${esc(agentName(r.agent_id))}</span>
-        <span class="result-output">${esc(r.output || '(menunggu…)')}</span>
+        <span class="result-output">${esc(r.status === 'pending' ? pendingReason(r.agent_id) : r.output || '(menunggu…)')}</span>
         ${metaStr}
       </div>`;
     }).join('');

@@ -463,6 +463,8 @@ select.badge {
 
 .job-payload { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.job-summary { color: var(--muted); flex-shrink: 0; }
+
 .job-results { display: none; border-top: 1px solid var(--border); }
 .job-results.open { display: block; }
 

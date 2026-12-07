@@ -138,6 +138,9 @@ func bumpPolicyVersionAndBroadcast(db *DB, hub *Hub) {
 	hub.BroadcastPolicyUpdate()
 }
 
+// defaultDeployExpiry applies to POST /api/deploy when expire_at is empty.
+const defaultDeployExpiry = 24 * time.Hour
+
 func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter, deployer *Deployer, uploadsPath string, maxUploadMB int64, deepFreezePassword string) {
 	// ── Agents ──────────────────────────────────────────────────────────
 
@@ -757,6 +760,10 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 				return
 			}
 			expireAt = &t
+		} else {
+			// Without an expiry a job for a switched-off PC waits forever.
+			t := nowWIB().Add(defaultDeployExpiry)
+			expireAt = &t
 		}
 		maxRetry := deployer.DefaultMaxRetry()
 		if req.MaxRetry != nil {
@@ -794,7 +801,7 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 
 	api.DELETE("/deploy/:id", func(c *gin.Context) {
 		jobID := c.Param("id")
-		if err := db.CancelDeployJob(jobID); err != nil {
+		if err := deployer.CancelJob(jobID); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

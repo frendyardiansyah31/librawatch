@@ -605,7 +605,7 @@ func (h *Hub) handleExecResult(msg *IncomingMessage) {
 	if len(output) > 4096 {
 		output = output[:4096] + "...[truncated]"
 	}
-	affected, err := h.db.UpdateDeployResult(msg.JobID, msg.AgentID, msg.Status, output, msg.ExitCode, msg.DurationMS, nil, msg.Attempt)
+	affected, err := h.db.UpdateDeployResult(msg.JobID, msg.AgentID, msg.Status, output, msg.ExitCode, msg.DurationMS, nil)
 	if err != nil {
 		slog.Error("update deploy result failed", "job_id", msg.JobID, "error", err)
 		// A genuine DB error means the result wasn't durably recorded — don't
@@ -615,13 +615,11 @@ func (h *Hub) handleExecResult(msg *IncomingMessage) {
 
 	// The message was received and processed either way — ack now so the
 	// agent's local pending-result store stops retransmitting it, even if
-	// the row match below turns out to be stale (see next check). Without
-	// this, a late ack for an attempt the lease sweeper already superseded
-	// would keep being replayed by the agent forever.
+	// the row is already final and the report is ignored (see next check).
 	h.SendToAgent(msg.AgentID, &OutgoingMessage{Type: "exec_result_ack", JobID: msg.JobID})
 
 	if affected == 0 {
-		slog.Warn("exec_result ignored: stale attempt or cancelled job",
+		slog.Warn("exec_result ignored: job already succeeded or cancelled",
 			"job_id", msg.JobID, "agent_id", msg.AgentID, "attempt", msg.Attempt)
 		return
 	}

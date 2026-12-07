@@ -247,6 +247,9 @@ type DeployJob struct {
 	ExpireAt  *time.Time `json:"expire_at,omitempty"`
 	CreatedBy string     `json:"created_by"`
 	CreatedAt time.Time  `json:"created_at"`
+	// Summary counts this job's targets per status. A pending target whose PC
+	// is offline is counted as "offline". Filled by GetAllDeployJobs only.
+	Summary map[string]int `json:"summary,omitempty"`
 }
 
 type DeployResult struct {
@@ -1095,7 +1098,41 @@ func (db *DB) GetAllDeployJobs() ([]DeployJob, error) {
 		}
 		result = append(result, j)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, db.fillDeploySummaries(result)
+}
+
+func (db *DB) fillDeploySummaries(jobs []DeployJob) error {
+	rows, err := db.Query(`
+		SELECT r.job_id,
+			CASE WHEN r.status = 'pending' AND a.status = 'offline' THEN 'offline' ELSE r.status END AS state,
+			COUNT(*)
+		FROM deploy_results r LEFT JOIN agents a ON a.id = r.agent_id
+		WHERE r.job_id IN (SELECT id FROM deploy_jobs ORDER BY created_at DESC LIMIT 100)
+		GROUP BY r.job_id, state
+	`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	summaries := map[string]map[string]int{}
+	for rows.Next() {
+		var jobID, state string
+		var n int
+		if err := rows.Scan(&jobID, &state, &n); err != nil {
+			return err
+		}
+		if summaries[jobID] == nil {
+			summaries[jobID] = map[string]int{}
+		}
+		summaries[jobID][state] = n
+	}
+	for i := range jobs {
+		jobs[i].Summary = summaries[jobs[i].ID]
+	}
+	return rows.Err()
 }
 
 func (db *DB) GetDeployJobByID(id string) (*DeployJob, error) {
@@ -1202,19 +1239,12 @@ func scanDeployResult(rows *sql.Rows) (DeployResult, error) {
 // back to a fresh pending state, so a stale lease never lingers. Guarded so a
 // late real agent reply can never overwrite an admin cancellation.
 //
-// expectedAttempt fences an agent's ack against the retry_count that was
-// current when the job was dispatched to it: nil skips the check (used by
-// server-internal transitions — dispatch release, lease-sweep requeue/fail,
-// pending-expiry — which originate a new attempt rather than acking one).
-// A non-nil value that no longer matches the row's current retry_count means
-// the lease sweeper has already requeued this job as a new attempt since the
-// agent picked it up — most likely because the ack for THIS attempt was lost
-// (e.g. the command disabled the network adapter carrying the ack) and the
-// row was reset before the late ack arrived. Rejecting it here (0 rows
-// affected) stops that stale ack from clobbering the newer attempt's state.
-// Returns the number of rows the UPDATE actually matched, so callers can
-// distinguish "applied" from "ignored as stale".
-func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode *int, durationMS *int64, retryCount *int, expectedAttempt *int) (int64, error) {
+// A 'success' or 'cancelled' row is final. Anything else accepts the agent's
+// report even if the lease sweeper has since requeued or failed it: the agent
+// never re-runs a job it has completed (agent/cmddedup.go), so a late report
+// is the real outcome.
+// The returned row count lets the caller tell "applied" from "ignored".
+func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode *int, durationMS *int64, retryCount *int) (int64, error) {
 	var executedAt interface{}
 	if !isPendingLikeStatus(status) {
 		executedAt = fmtTime(nowWIB())
@@ -1227,9 +1257,8 @@ func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode
 			retry_count = COALESCE(?, retry_count),
 			lease_until = NULL,
 			executed_at = COALESCE(?, executed_at)
-		WHERE job_id = ? AND agent_id = ? AND status <> 'cancelled'
-			AND (? IS NULL OR retry_count = ?)
-	`, status, output, exitCode, durationMS, retryCount, executedAt, jobID, agentID, expectedAttempt, expectedAttempt)
+		WHERE job_id = ? AND agent_id = ? AND status NOT IN ('cancelled', 'success')
+	`, status, output, exitCode, durationMS, retryCount, executedAt, jobID, agentID)
 	if err != nil {
 		return 0, err
 	}
