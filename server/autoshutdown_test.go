@@ -295,3 +295,47 @@ func TestAutoShutdownCommand_ExpiresAndIsNeverRetried(t *testing.T) {
 		t.Errorf("failed=%d resends=%d, want 1 and 0", failed, len(client.send))
 	}
 }
+
+func TestReportAfterHours(t *testing.T) {
+	db, hub, _, _, now := autoShutdownFixture(t)
+	alerter := NewAlerter(db, hub)
+	for k, v := range map[string]string{settingAfterHoursReport: "true", settingAutoShutdownEnabled: "false"} {
+		if err := db.SetSetting(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := reportAfterHours(db, hub, alerter, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the online, non-exempt PC, and only once.
+	ids, err := db.queryStrings(`SELECT agent_id FROM alerts WHERE type = ?`, afterHoursAlertType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "online" {
+		t.Errorf("reported %v, want [online]", ids)
+	}
+}
+
+func TestMutedNow(t *testing.T) {
+	settings := map[string]string{
+		settingMuteOpenHours:        "true",
+		settingAutoShutdownSchedule: defaultAutoShutdownSchedule,
+	}
+	for _, c := range []struct {
+		alertType string
+		now       time.Time
+		want      bool
+	}{
+		{"cpu_high", wibTime(7, 13, 0), true},
+		{"offline", wibTime(7, 13, 0), true},
+		{"offline", wibTime(7, 23, 0), false},
+		{"blacklisted_app", wibTime(7, 13, 0), false},
+	} {
+		if got := mutedNow(c.alertType, settings, c.now); got != c.want {
+			t.Errorf("%s at %v: got %v", c.alertType, c.now, got)
+		}
+	}
+}

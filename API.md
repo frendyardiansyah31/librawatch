@@ -181,6 +181,8 @@ Key di `GET/POST /api/settings`:
 | Key | Default | Isi |
 |---|---|---|
 | `auto_shutdown_enabled` | `false` | Mematikan fitur juga membatalkan command yang belum terkirim |
+| `after_hours_report_enabled` | `true` | Laporan Telegram/email berisi PC (tidak dikecualikan) yang menyala di luar jam operasional. Satu kali per PC per periode tutup, mulai 2 menit setelah jam tutup. Jalan walau auto shutdown mati |
+| `mute_alerts_open_hours` | `true` | Alert CPU, RAM, offline dan recovery tidak dikirim ke Telegram/email selama jam operasional (tetap tercatat di dashboard) |
 | `auto_shutdown_open_grace_minutes` | `30` | 0-180, tidak ada sweep sekian menit sebelum buka |
 | `auto_shutdown_schedule` | Sen-Jum 09-21, Sab 09-16 | `[{"day":1,"open":"09:00","close":"21:00"}]`, `day` 0 = Minggu, hari tanpa entry = tutup. Array kosong = tidak pernah jalan |
 
@@ -207,7 +209,7 @@ dan `skipped_offline`. PC yang masih online 7 menit setelah command memunculkan 
 | GET | `/api/deploy` | List semua deploy job, dengan `summary` (jumlah PC per status) |
 | GET | `/api/deploy/:id` | Detail 1 job + hasil per PC |
 | DELETE | `/api/deploy/:id` | Cancel deploy job |
-| POST | `/api/upload` | Upload installer (`.exe`, `.msi`, `.bat`, `.ps1` saja) |
+| POST | `/api/upload` | Upload installer (`.exe`, `.msi`, `.bat`, `.ps1` saja). Line ending `.bat` otomatis diubah ke CRLF (LF-only bikin `cmd.exe` salah lompat ke label) |
 
 Deploy `type` yang didukung (divalidasi di `validateDeployRequest`, `server/api.go`):
 - `exec` — jalankan PowerShell command bebas (max 8192 karakter)

@@ -672,7 +672,7 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			}
 		}
 
-		for _, k := range []string{settingAutoShutdownEnabled, settingAutoShutdownSchedule, settingAutoShutdownGrace} {
+		for _, k := range []string{settingAutoShutdownEnabled, settingAutoShutdownSchedule, settingAutoShutdownGrace, settingAfterHoursReport, settingMuteOpenHours} {
 			if v, ok := req[k]; ok {
 				db.InsertAuditLog("update_setting", k, fmt.Sprintf("%v", v), c.ClientIP())
 			}
@@ -873,7 +873,11 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			return
 		}
 		dest := filepath.Join(uploadsPath, filename)
-		if err := c.SaveUploadedFile(file, dest); err != nil {
+		data, err := readUpload(file, ext)
+		if err == nil {
+			err = writeUpload(dest, data)
+		}
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

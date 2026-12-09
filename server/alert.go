@@ -19,6 +19,8 @@ const (
 	blacklistCooldown    = 60 * time.Minute
 	offlineCheckInterval = 2 * time.Minute
 	consecutiveRequired  = 3
+
+	settingMuteOpenHours = "mute_alerts_open_hours"
 )
 
 type Alerter struct {
@@ -206,8 +208,29 @@ func (a *Alerter) fire(agentID, alertType, message string, settings map[string]s
 		return
 	}
 	slog.Info("alert fired", "type", alertType, "agent_id", agentID)
+	if mutedNow(alertType, settings, nowWIB()) {
+		return
+	}
 	go a.sendTelegram(message, settings["telegram_token"], settings["telegram_chat_id"])
 	go a.sendEmail(message, settings)
+}
+
+// mutedNow reports whether a routine alert should stay off Telegram/email
+// because the library is open. The alert is still recorded for the dashboard.
+func mutedNow(alertType string, settings map[string]string, now time.Time) bool {
+	switch alertType {
+	case "cpu_high", "ram_high", "offline", "recovery":
+	default:
+		return false
+	}
+	if !parseBoolSetting(settings[settingMuteOpenHours]) {
+		return false
+	}
+	days, err := parseSchedule(settings[settingAutoShutdownSchedule])
+	if err != nil || len(days) == 0 {
+		return false
+	}
+	return !outsideHours(now, days, openGrace(settings))
 }
 
 // NotifyEvent sends a Phase 2 system-policy notification (USB, blocked

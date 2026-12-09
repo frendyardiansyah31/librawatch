@@ -165,6 +165,15 @@ func validateAutoShutdownSettings(req map[string]interface{}) error {
 	return nil
 }
 
+// openGrace is how long before opening a PC may already be on.
+func openGrace(settings map[string]string) time.Duration {
+	minutes, err := strconv.Atoi(settings[settingAutoShutdownGrace])
+	if err != nil {
+		minutes = 30
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
 // runAutoShutdown does one scheduler pass. It sends nothing unless the feature
 // is enabled and now is outside operating hours.
 func runAutoShutdown(db *DB, hub *Hub, deployer *Deployer, now time.Time) error {
@@ -179,11 +188,7 @@ func runAutoShutdown(db *DB, hub *Hub, deployer *Deployer, now time.Time) error 
 	if err != nil {
 		return err
 	}
-	graceMinutes, err := strconv.Atoi(settings[settingAutoShutdownGrace])
-	if err != nil {
-		graceMinutes = 30
-	}
-	if !outsideHours(now, days, time.Duration(graceMinutes)*time.Minute) {
+	if !outsideHours(now, days, openGrace(settings)) {
 		return nil
 	}
 
@@ -310,6 +315,9 @@ func StartAutoShutdown(db *DB, hub *Hub, deployer *Deployer, alerter *Alerter) {
 		}
 		if err := alertStillOnline(db, hub, alerter, nowWIB()); err != nil {
 			slog.Error("auto shutdown verify failed", "error", err)
+		}
+		if err := reportAfterHours(db, hub, alerter, nowWIB()); err != nil {
+			slog.Error("after hours report failed", "error", err)
 		}
 	}
 }

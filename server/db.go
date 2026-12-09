@@ -1603,6 +1603,8 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		settingAutoShutdownEnabled:  "false",
 		settingAutoShutdownSchedule: defaultAutoShutdownSchedule,
 		settingAutoShutdownGrace:    "30",
+		settingAfterHoursReport:     "true",
+		settingMuteOpenHours:        "true",
 		"wol_enabled":           strconv.FormatBool(cfg.WoL.Enabled),
 		"wol_port":              fmt.Sprintf("%d", cfg.WoL.Port),
 		"wol_networks":          string(wolNetworksJSON),
