@@ -4,35 +4,30 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Library Monitor — UIII</title>
-    <link rel="stylesheet" href="/static/style.css?v=3" />
+    <link rel="stylesheet" href="/static/style.css?v=20" />
   </head>
   <body>
-    <header>
-      <div class="header-left">
-        <h1>Library Monitor</h1>
-        <span class="subtitle">Jusuf Kalla Library — UIII</span>
-      </div>
-      <div class="header-stats">
-        <div class="stat">
-          <span class="stat-num green" id="stat-online">—</span>
-          <span class="stat-label">Online</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num red" id="stat-offline">—</span>
-          <span class="stat-label">Offline</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num orange" id="stat-alerts">—</span>
-          <span class="stat-label">Alert hari ini</span>
-        </div>
-      </div>
-      <button class="btn-icon" onclick="openSettings()" title="Pengaturan">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
+    <header class="app-header">
+      <button type="button" class="header-btn" onclick="toggleRail()" title="Menu" aria-label="Buka/tutup menu">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
       </button>
-      <button class="btn-icon" onclick="doLogout()" title="Logout" id="btn-logout" style="display:none">
+      <h1 class="brand">LibMonitor <span>|</span> RMM</h1>
+      <select id="header-floor" class="header-select" aria-label="Pilih lantai" onchange="pickFloor(this.value)">
+        <option value="">Library Central - All Floors</option>
+      </select>
+      <label class="header-search">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></svg>
+        <input id="global-search" type="search" placeholder="Global search (Ctrl+K)" aria-label="Cari PC" oninput="searchPCs(this.value)" />
+      </label>
+      <div class="header-stats">
+        <span class="green"><b id="stat-online">—</b> Online</span>
+        <span class="red"><b id="stat-offline">—</b> Offline</span>
+        <span class="orange"><b id="stat-alerts">—</b> Alert hari ini</span>
+      </div>
+      <button type="button" class="header-btn header-bell" onclick="showTab('alerts')" title="Alerts" aria-label="Alerts">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg>
+      </button>
+      <button type="button" class="header-btn" onclick="doLogout()" title="Logout" id="btn-logout" style="display:none">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
           <polyline points="16 17 21 12 16 7"/>
@@ -41,67 +36,114 @@
       </button>
     </header>
 
-    <nav>
-      <button
-        class="tab-btn active"
-        data-tab="agents"
-        onclick="showTab('agents')"
-      >
-        PC / Agents
-      </button>
-      <button class="tab-btn" data-tab="deploy" onclick="showTab('deploy')">
-        Deploy
-      </button>
-      <button class="tab-btn" data-tab="alerts" onclick="showTab('alerts')">
-        Alerts
-      </button>
-      <button class="tab-btn" data-tab="logs" onclick="showTab('logs')">
-        Log Server
-      </button>
-      <button class="tab-btn" data-tab="applications" onclick="showTab('applications')">
-        Applications
-      </button>
-      <button class="tab-btn" data-tab="software" onclick="showTab('software')">
-        Software
-      </button>
-      <button class="tab-btn" data-tab="events" onclick="showTab('events')">
-        Events
-      </button>
-      <button class="tab-btn" data-tab="floormap" onclick="showTab('floormap')">
-        Floor Map
+    <nav class="app-rail" aria-label="Menu utama">
+      <div>
+        <button class="tab-btn active" data-tab="agents" onclick="showTab('agents')" title="PC / Agents">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12"/><path d="M8 20h8M12 16v4"/></svg><span class="rail-label">PC / Agents</span>
+        </button>
+        <button class="tab-btn" data-tab="deploy" onclick="showTab('deploy')" title="Deploy">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><span class="rail-label">Deploy</span>
+        </button>
+        <button class="tab-btn" data-tab="alerts" onclick="showTab('alerts')" title="Alerts">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span class="rail-label">Alerts</span>
+        </button>
+        <button class="tab-btn" data-tab="logs" onclick="showTab('logs')" title="Log Server">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="rail-label">Log Server</span>
+        </button>
+        <button class="tab-btn" data-tab="applications" onclick="showTab('applications')" title="Applications">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span class="rail-label">Applications</span>
+        </button>
+        <button class="tab-btn" data-tab="software" onclick="showTab('software')" title="Software">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span class="rail-label">Software</span>
+        </button>
+        <button class="tab-btn" data-tab="events" onclick="showTab('events')" title="Events">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="rail-label">Events</span>
+        </button>
+        <button class="tab-btn" data-tab="floormap" onclick="showTab('floormap')" title="Floor Map">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg><span class="rail-label">Floor Map</span>
+        </button>
+      </div>
+      <button type="button" class="rail-settings" onclick="openSettings()" title="Pengaturan">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg><span class="rail-label">Pengaturan</span>
       </button>
     </nav>
 
     <main>
       <!-- ── Agents ─────────────────────────────────────────────────────────── -->
       <div id="tab-agents" class="tab-content active">
+        <div class="pc-head">
+          <div>
+            <div class="pc-crumb">Jusuf Kalla Library <span>/</span> Endpoints <span>/</span> <span>Computers</span></div>
+            <div class="pc-title">
+              <h1>Computers &amp; Workstations</h1>
+              <span id="pc-count" class="pc-pill">0 Endpoints</span>
+            </div>
+          </div>
+        </div>
+          <div class="pc-actions">
+            <span id="wake-select-count" class="wake-select-count">0 selected</span>
+            <button class="pc-btn pc-btn-outline" id="btn-wake-selected" onclick="wakeSelectedAgents()" disabled>Wake</button>
+            <button class="pc-btn pc-btn-danger" id="btn-shutdown-selected" onclick="shutdownSelectedAgents()" disabled>Shut Down</button>
+            <button class="pc-btn pc-btn-primary" onclick="showTab('deploy')">+ Deploy Agent</button>
+          </div>
         <div class="agents-menu-bar">
-          <span id="wake-select-count" class="wake-select-count">0 PC dipilih</span>
-          <button class="btn-primary" id="btn-wake-selected" onclick="wakeSelectedAgents()" disabled>⚡ Wake</button>
-          <button class="btn-sm btn-danger" id="btn-shutdown-selected" onclick="shutdownSelectedAgents()" disabled>⏻ Shutdown</button>
+          <input id="pc-search" type="search" placeholder="Search hostname, IP, floor..." aria-label="Cari PC" oninput="applyAgentFilters()" />
+          <select id="pc-filter-status" aria-label="Filter status" onchange="applyAgentFilters()">
+            <option value="">Status: All</option>
+            <option value="online">Status: Online</option>
+            <option value="offline">Status: Offline</option>
+          </select>
+          <select id="pc-filter-freeze" aria-label="Filter freeze state" onchange="applyAgentFilters()">
+            <option value="">Freeze State: All</option>
+            <option value="Frozen">Freeze State: Frozen</option>
+            <option value="Thawed">Freeze State: Thawed</option>
+          </select>
+          <select id="pc-filter-floor" aria-label="Filter floor" onchange="applyAgentFilters()">
+            <option value="">Floor: All</option>
+          </select>
+          <span class="pc-spacer"></span>
+          <details class="pc-columns">
+            <summary class="pc-btn">Configure Columns</summary>
+            <div>
+              <label><input type="checkbox" checked onchange="toggleColumn(4, this.checked)"> Status</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(5, this.checked)"> Freeze State</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(6, this.checked)"> IP Address</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(7, this.checked)"> Floor</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(8, this.checked)"> Group</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(9, this.checked)"> OS Version</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(10, this.checked)"> CPU Usage</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(11, this.checked)"> RAM Usage</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(12, this.checked)"> Free Disk Space</label>
+              <label><input type="checkbox" checked onchange="toggleColumn(13, this.checked)"> Last Seen</label>
+            </div>
+          </details>
+          <button class="pc-btn" onclick="exportAgentsCSV()">Export CSV</button>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="agents-table">
             <thead>
               <tr>
-                <th style="width: 32px"></th>
-                <th style="width: 26px"></th>
+                <th style="width: 40px"></th>
+                <th style="width: 40px"><input id="pc-select-all" type="checkbox" aria-label="Pilih semua PC yang tampil" onchange="selectAllVisibleAgents(this.checked)" /></th>
                 <th>Hostname</th>
-                <th>IP</th>
-                <th>MAC Address</th>
+                <th>Status</th>
+                <th>Freeze State</th>
+                <th>IP Address</th>
                 <th>Floor</th>
                 <th>Group</th>
-                <th>CPU</th>
-                <th>RAM</th>
-                <th>Proses Teratas</th>
-                <th>Terakhir Terlihat</th>
-                <th>Aksi</th>
+                <th>OS Version</th>
+                <th>CPU Usage</th>
+                <th>RAM Usage</th>
+                <th>Free Disk Space</th>
+                <th>Last Seen</th>
+                <th>Quick Actions</th>
               </tr>
             </thead>
             <tbody id="agents-tbody">
-              <tr>
-                <td colspan="12" class="empty">Memuat data…</td>
-              </tr>
+              <tr><td colspan="14" class="empty">Memuat data…</td></tr>
             </tbody>
           </table>
         </div>
@@ -109,10 +151,24 @@
 
       <!-- ── Deploy ─────────────────────────────────────────────────────────── -->
       <div id="tab-deploy" class="tab-content">
+        <div class="dp-head">
+          <div>
+            <div class="pc-crumb">Jusuf Kalla Library <span>/</span> Operations <span>/</span> <span>Deploy</span></div>
+            <div class="pc-title">
+              <h1>Deploy &amp; Remote Execution</h1>
+              <span id="deploy-target-count" class="pc-pill">0 Target PCs</span>
+            </div>
+          </div>
+          <div class="pc-actions">
+            <span id="deploy-selected-badge" class="wake-select-count">0 PC dipilih</span>
+            <button class="pc-btn" onclick="loadDeployHistory()">↻ Refresh</button>
+          </div>
+        </div>
         <div class="deploy-layout">
           <div class="panel deploy-agents-panel">
             <div class="panel-hdr">
               <strong>Pilih PC</strong>
+              <span id="deploy-shown-pill" class="dp-pill">0 ditampilkan</span>
               <div class="btn-row">
                 <button class="btn-sm" onclick="selectTargets('all')">
                   Semua
@@ -124,6 +180,10 @@
                   Reset
                 </button>
               </div>
+            </div>
+            <div class="dp-search">
+              <input id="deploy-pc-filter" type="search" placeholder="Cari hostname atau IP target..."
+                aria-label="Cari PC target" oninput="renderDeployAgentList()" />
             </div>
             <div id="deploy-agent-list" class="agent-checklist"></div>
           </div>
@@ -223,12 +283,12 @@
 
             <div id="dtab-file" class="deploy-tab">
               <label for="file-input">Pilih installer (.exe, .msi, .bat, .ps1):</label>
-              <input
-                type="file"
-                id="file-input"
-                accept=".exe,.msi,.bat,.ps1"
-                onchange="uploadFile()"
-              />
+              <div class="dp-file">
+                <label class="dp-file-btn">Choose File
+                  <input type="file" id="file-input" accept=".exe,.msi,.bat,.ps1" onchange="uploadFile()" hidden />
+                </label>
+                <span class="dp-file-name">No file chosen</span>
+              </div>
               <div id="upload-status" role="status">File diupload otomatis setelah dipilih.</div>
               <label>Argumen (opsional):</label>
               <input id="file-args" type="text" placeholder="/S /silent" />
@@ -245,16 +305,16 @@
             <div id="dtab-update" class="deploy-tab">
               <div id="agent-build-info" role="status"></div>
               <label for="agent-build-input">Pilih agent.exe baru (opsional):</label>
-              <input
-                type="file"
-                id="agent-build-input"
-                accept=".exe"
-                onchange="uploadAgentBuild()"
-              />
-              <p style="font-size:12px;color:var(--muted);margin:4px 0 8px">
+              <div class="dp-file">
+                <label class="dp-file-btn">Choose File
+                  <input type="file" id="agent-build-input" accept=".exe" onchange="uploadAgentBuild()" hidden />
+                </label>
+                <span class="dp-file-name">No file chosen</span>
+              </div>
+              <div class="dp-warn">
                 PC yang gagal tersambung dengan versi baru otomatis kembali ke versi lama.
-                PC Deep Freeze harus di-thaw dulu.
-              </p>
+                <strong>PC Deep Freeze harus di-thaw dulu.</strong>
+              </div>
               <button
                 class="btn-primary"
                 id="btn-agent-update"
@@ -300,14 +360,17 @@
         </div>
         <!-- deploy-layout -->
 
-        <div class="panel" style="margin-top: 16px">
+        <div class="panel dp-history">
           <div class="panel-hdr">
             <strong>Riwayat Deploy</strong>
-            <button class="btn-sm" onclick="loadDeployHistory()">
-              ↻ Refresh
-            </button>
+            <span id="deploy-history-count" class="dp-pill">0 job terakhir</span>
+            <div class="btn-row">
+              <select id="history-type-filter" aria-label="Filter riwayat berdasarkan tipe" onchange="renderDeployHistory(deployJobs)"></select>
+              <select id="history-status-filter" aria-label="Filter riwayat berdasarkan status" onchange="renderDeployHistory(deployJobs)"></select>
+              <button class="btn-sm" onclick="loadDeployHistory()">↻ Refresh</button>
+            </div>
           </div>
-          <div id="deploy-history" style="padding: 8px"></div>
+          <div id="deploy-history" class="table-wrap"></div>
         </div>
       </div>
       <!-- tab-deploy -->
@@ -336,26 +399,48 @@
 
       <!-- ── Applications ───────────────────────────────────────────────────── -->
       <div id="tab-applications" class="tab-content">
-        <div class="panel">
-          <div class="inner-tabs" id="app-filter-tabs">
-            <button class="inner-tab active" data-status="pending_review" onclick="setAppFilter('pending_review')">
-              Pending Review <span id="app-pending-count" class="badge badge-pending_review" style="margin-left:4px"></span>
-            </button>
-            <button class="inner-tab" data-status="" onclick="setAppFilter('')">Semua</button>
-            <button class="inner-tab" data-status="allowed" onclick="setAppFilter('allowed')">Allowed</button>
-            <button class="inner-tab" data-status="blocked" onclick="setAppFilter('blocked')">Blocked</button>
-            <button class="inner-tab" data-status="ignored" onclick="setAppFilter('ignored')">Ignored</button>
+        <div class="pc-head">
+          <div>
+            <div class="pc-crumb">Jusuf Kalla Library <span>/</span> Operations <span>/</span> <span>Applications</span></div>
+            <div class="pc-title">
+              <h1>Applications Control</h1>
+              <span id="app-pending-pill" class="pc-pill app-pending-pill">0 Pending Review</span>
+            </div>
+          </div>
+          <div class="pc-actions app-actions">
+            <button class="pc-btn" onclick="exportApplicationsCSV()">Export CSV</button>
+            <button class="pc-btn pc-btn-primary" onclick="openPolicyRules()">+ Tambah Kebijakan</button>
+          </div>
+        </div>
+
+        <div class="app-card">
+          <div class="app-toolbar">
+            <div class="inner-tabs" id="app-filter-tabs">
+              <button class="inner-tab active" data-status="pending_review" onclick="setAppFilter('pending_review')">
+                Pending Review <span id="app-pending-count" class="app-count"></span>
+              </button>
+              <button class="inner-tab" data-status="" onclick="setAppFilter('')">Semua</button>
+              <button class="inner-tab" data-status="allowed" onclick="setAppFilter('allowed')">Allowed</button>
+              <button class="inner-tab" data-status="blocked" onclick="setAppFilter('blocked')">Blocked</button>
+              <button class="inner-tab" data-status="ignored" onclick="setAppFilter('ignored')">Ignored</button>
+            </div>
+            <div class="app-filters">
+              <input id="app-search" type="search" placeholder="Cari aplikasi, company, executable..." aria-label="Cari aplikasi" oninput="renderApplications()" />
+              <select id="app-category-filter" aria-label="Filter berdasarkan kategori" onchange="renderApplications()">
+                <option value="">Kategori: Semua</option>
+              </select>
+            </div>
           </div>
           <div class="table-wrap">
-            <table>
+            <table class="agents-table app-table">
               <thead>
                 <tr>
                   <th>Aplikasi</th>
                   <th>Company</th>
                   <th>Executable</th>
                   <th>Kategori</th>
-                  <th>Devices</th>
-                  <th>Eksekusi</th>
+                  <th class="dp-right">Devices</th>
+                  <th class="dp-right">Eksekusi</th>
                   <th>Terakhir Terlihat</th>
                   <th>Status</th>
                 </tr>
@@ -370,86 +455,118 @@
 
       <!-- ── Software Inventory ─────────────────────────────────────────────── -->
       <div id="tab-software" class="tab-content">
-        <div class="panel">
-          <div class="panel-hdr">
-            <input id="software-search" type="text" placeholder="Cari nama atau vendor…"
-              style="flex:1;max-width:280px" onkeyup="if(event.key==='Enter') applySoftwareSearch()" />
-            <button class="btn-sm" onclick="applySoftwareSearch()">Cari</button>
+        <div class="pc-head">
+          <div>
+            <div class="pc-crumb">Jusuf Kalla Library <span>/</span> Operations <span>/</span> <span>Software</span></div>
+            <div class="pc-title">
+              <h1>Software Inventory</h1>
+              <span id="sw-total-pill" class="pc-pill">0 Packages</span>
+            </div>
           </div>
-          <div class="inner-tabs" id="software-filter-install-type">
-            <span style="align-self:center;font-size:12px;color:var(--muted);margin-right:4px">Install Type:</span>
-            <button class="inner-tab active" data-value="" onclick="setSoftwareFilter('installType','')">Semua</button>
-            <button class="inner-tab" data-value="msi" onclick="setSoftwareFilter('installType','msi')">MSI</button>
-            <button class="inner-tab" data-value="exe" onclick="setSoftwareFilter('installType','exe')">EXE</button>
+          <div class="pc-actions">
+            <button class="pc-btn" onclick="exportSoftwareCSV()">Export CSV</button>
+            <button class="pc-btn pc-btn-primary" onclick="loadSoftware()">↻ Refresh</button>
           </div>
-          <div class="inner-tabs" id="software-filter-update-status">
-            <span style="align-self:center;font-size:12px;color:var(--muted);margin-right:4px">Update Status:</span>
-            <button class="inner-tab active" data-value="" onclick="setSoftwareFilter('updateStatus','')">Semua</button>
-            <button class="inner-tab" data-value="up_to_date" onclick="setSoftwareFilter('updateStatus','up_to_date')">Terbaru</button>
-            <button class="inner-tab" data-value="update_available" onclick="setSoftwareFilter('updateStatus','update_available')">Ada Update</button>
-            <button class="inner-tab" data-value="unknown" onclick="setSoftwareFilter('updateStatus','unknown')">Tidak Diketahui</button>
+        </div>
+
+        <div class="sw-bar">
+          <div class="sw-filters">
+            <input id="software-search" type="search" placeholder="Cari nama atau vendor..." aria-label="Cari nama atau vendor"
+              oninput="clearTimeout(softwareSearchTimer); softwareSearchTimer = setTimeout(applySoftwareSearch, 300)" />
+          <div class="sw-group" id="software-filter-install-type" role="group" aria-label="Filter Install Type">
+            <span>Install Type:</span>
+            <button type="button" class="filter-chip active" data-value="" onclick="setSoftwareFilter('installType','')">Semua</button>
+            <button type="button" class="filter-chip" data-value="msi" onclick="setSoftwareFilter('installType','msi')">MSI</button>
+            <button type="button" class="filter-chip" data-value="exe" onclick="setSoftwareFilter('installType','exe')">EXE</button>
           </div>
-          <div class="inner-tabs" id="software-filter-platform">
-            <span style="align-self:center;font-size:12px;color:var(--muted);margin-right:4px">Platform:</span>
-            <button class="inner-tab active" data-value="" onclick="setSoftwareFilter('platform','')">Semua</button>
-            <button class="inner-tab" data-value="x64" onclick="setSoftwareFilter('platform','x64')">x64</button>
-            <button class="inner-tab" data-value="x86" onclick="setSoftwareFilter('platform','x86')">x86</button>
+          <div class="sw-group" id="software-filter-update-status" role="group" aria-label="Filter Update">
+            <span>Update:</span>
+            <button type="button" class="filter-chip active" data-value="" onclick="setSoftwareFilter('updateStatus','')">Semua</button>
+            <button type="button" class="filter-chip" data-value="up_to_date" onclick="setSoftwareFilter('updateStatus','up_to_date')">Terbaru</button>
+            <button type="button" class="filter-chip" data-value="update_available" onclick="setSoftwareFilter('updateStatus','update_available')">Ada Update</button>
+            <button type="button" class="filter-chip" data-value="unknown" onclick="setSoftwareFilter('updateStatus','unknown')">Tidak Diketahui</button>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Vendor</th>
-                  <th>Version</th>
-                  <th>Newest Update</th>
-                  <th>Install Type</th>
-                  <th>Update Status</th>
-                  <th>Platform</th>
-                  <th>Endpoints</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="software-tbody">
-                <tr><td colspan="9" class="empty">Memuat data…</td></tr>
-              </tbody>
-            </table>
+          <div class="sw-group" id="software-filter-platform" role="group" aria-label="Filter Platform">
+            <span>Platform:</span>
+            <button type="button" class="filter-chip active" data-value="" onclick="setSoftwareFilter('platform','')">Semua</button>
+            <button type="button" class="filter-chip" data-value="x64" onclick="setSoftwareFilter('platform','x64')">x64</button>
+            <button type="button" class="filter-chip" data-value="x86" onclick="setSoftwareFilter('platform','x86')">x86</button>
           </div>
+          </div>
+          <span id="sw-visible-count" class="pc-mono">0 ditampilkan</span>
+        </div>
+
+        <div class="table-wrap sw-table-wrap">
+          <table class="agents-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Vendor</th>
+                <th>Version</th>
+                <th>Newest Update</th>
+                <th>Install Type</th>
+                <th>Update Status</th>
+                <th>Platform</th>
+                <th class="dp-right">Endpoints</th>
+                <th class="dp-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="software-tbody">
+              <tr><td colspan="9" class="empty">Memuat data…</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
       <!-- ── Events (Phase 2 — System Policy Enforcement) ───────────────────── -->
       <div id="tab-events" class="tab-content">
-        <div class="panel">
-          <div class="inner-tabs" id="event-filter-tabs">
-            <button class="inner-tab active" data-type="" onclick="setEventFilter('')">Semua</button>
-            <button class="inner-tab" data-type="usb_inserted" onclick="setEventFilter('usb_inserted')">USB</button>
-            <button class="inner-tab" data-type="download_created" onclick="setEventFilter('download_created')">Download</button>
-            <button class="inner-tab" data-type="wallpaper_changed" onclick="setEventFilter('wallpaper_changed')">Desktop</button>
-            <button class="inner-tab" data-type="config_changed" onclick="setEventFilter('config_changed')">Konfigurasi</button>
-            <button class="inner-tab" data-type="software_installed" onclick="setEventFilter('software_installed')">Instalasi</button>
-            <button class="inner-tab" data-type="exec_policy" onclick="setEventFilter('exec_policy')">Eksekusi</button>
-            <button class="btn-sm" style="margin-left:auto" onclick="openPolicyRules()">Kelola Policy Rules</button>
+        <div class="pc-head">
+          <div>
+            <div class="pc-crumb">Jusuf Kalla Library <span>/</span> Operations <span>/</span> <span>Events</span></div>
+            <div class="pc-title">
+              <h1>Events &amp; Policy Audit</h1>
+              <span id="events-total-pill" class="pc-pill">0 Events</span>
+            </div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Waktu</th>
-                  <th>PC</th>
-                  <th>Tipe</th>
-                  <th>Detail</th>
-                  <th>Aksi</th>
-                </tr>
-              </thead>
-              <tbody id="events-tbody">
-                <tr><td colspan="5" class="empty">Memuat data…</td></tr>
-              </tbody>
-            </table>
+          <div class="pc-actions">
+            <button class="pc-btn pc-btn-outline" onclick="exportEventsCSV()">Export CSV</button>
+            <button class="pc-btn pc-btn-primary" onclick="openPolicyRules()">Kelola Policy Rules</button>
           </div>
         </div>
-      </div>
 
+        <div class="sw-bar">
+          <div class="sw-filters">
+            <div class="sw-group" id="event-filter-tabs" role="tablist" aria-label="Filter kategori event">
+            <button class="filter-chip ev-chip active" data-cat="" onclick="setEventFilter('')">Semua</button>
+            <button class="filter-chip ev-chip" data-cat="USB" onclick="setEventFilter('USB')">USB</button>
+            <button class="filter-chip ev-chip" data-cat="Download" onclick="setEventFilter('Download')">Download</button>
+            <button class="filter-chip ev-chip" data-cat="Desktop" onclick="setEventFilter('Desktop')">Desktop</button>
+            <button class="filter-chip ev-chip" data-cat="Konfigurasi" onclick="setEventFilter('Konfigurasi')">Konfigurasi</button>
+            <button class="filter-chip ev-chip" data-cat="Instalasi" onclick="setEventFilter('Instalasi')">Instalasi</button>
+            <button class="filter-chip ev-chip" data-cat="Eksekusi" onclick="setEventFilter('Eksekusi')">Eksekusi</button>
+            </div>
+            <input id="events-search" type="search" placeholder="Cari PC, tipe, atau detail..." aria-label="Cari PC, tipe, atau detail" oninput="renderEvents()" />
+          </div>
+          <span id="events-count" class="pc-mono">0 ditampilkan</span>
+        </div>
+
+        <div class="table-wrap sw-table-wrap">
+          <table class="agents-table ev-table">
+            <thead>
+              <tr>
+                <th>WAKTU</th>
+                <th>PC</th>
+                <th>TIPE</th>
+                <th>DETAIL</th>
+                <th>AKSI</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr><td colspan="5" class="empty">Memuat data…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       <!-- ── Floor Map (Layout Editor) ──────────────────────────────────────── -->
       <div id="tab-floormap" class="tab-content">
@@ -576,93 +693,115 @@
     </div>
 
     <!-- ── Policy Rules Modal (Phase 2 — Module 8) ───────────────────────────── -->
-    <div id="modal-policy-rules" class="modal-overlay" onclick="closePolicyRules(event)">
-      <div class="modal">
-        <div class="modal-hdr">
-          <h2>Policy Rules</h2>
-          <button class="btn-close" onclick="closePolicyRules()">✕</button>
-        </div>
-        <div class="modal-body">
-          <section>
+    <div id="modal-policy-rules" class="modal-overlay pr-modal" onclick="closePolicyRules(event)">
+      <section class="modal pr-dialog" role="dialog" aria-modal="true" aria-labelledby="pr-title">
+        <header class="pr-hdr">
+          <div>
+            <p class="pr-eyebrow">Operations / Policy Engine</p>
+            <h2 id="pr-title">Policy Rules</h2>
+          </div>
+          <button class="pr-close" aria-label="Tutup modal Policy Rules" onclick="closePolicyRules()">✕</button>
+        </header>
+
+        <div class="pr-body">
+          <div class="pr-section-hdr">
             <h3>Tambah Rule Baru</h3>
-            <div class="form-row">
-              <label>Nama</label>
-              <input id="pr-name" type="text" placeholder="Blokir exe dari Downloads" />
+            <span>Kosongkan field kondisi untuk mencocokkan semua nilai</span>
+          </div>
+
+          <div class="pr-group">
+            <p>1. Identitas &amp; Aksi Rule</p>
+            <div class="pr-grid pr-grid-12">
+              <div class="pr-span-8">
+                <label for="pr-name">Nama Rule</label>
+                <input id="pr-name" type="text" placeholder="Blokir exe dari Downloads" />
+              </div>
+              <div class="pr-span-4">
+                <label for="pr-action">Aksi</label>
+                <select id="pr-action">
+                  <option value="log">Log saja</option>
+                  <option value="notify">Notify (Telegram/Email)</option>
+                  <option value="block">Block (dicatat)</option>
+                  <option value="delete">Delete file</option>
+                  <option value="kill">Kill process</option>
+                </select>
+              </div>
             </div>
-            <div class="form-row">
-              <label>Event Type (kosong = semua)</label>
-              <input id="pr-event-type" type="text" placeholder="usb_inserted, download_created, ..." list="pr-event-type-options" />
-              <datalist id="pr-event-type-options">
-                <option value="usb_inserted">
-                <option value="usb_removed">
-                <option value="download_created">
-                <option value="download_deleted">
-                <option value="wallpaper_changed">
-                <option value="theme_changed">
-                <option value="config_changed">
-                <option value="software_installed">
-                <option value="software_removed">
-                <option value="software_updated">
-                <option value="peripheral_connected">
-                <option value="peripheral_removed">
-                <option value="exec_policy">
-              </datalist>
-              <small style="color:var(--muted);font-size:11px">
-                Pilihan: usb_inserted, usb_removed, download_created, download_deleted, wallpaper_changed,
-                theme_changed, config_changed, software_installed, software_removed, software_updated,
-                peripheral_connected, peripheral_removed, exec_policy
-              </small>
+          </div>
+
+          <div class="pr-group">
+            <p>2. Kondisi Event &amp; Aplikasi</p>
+            <div class="pr-grid pr-grid-12">
+              <div class="pr-span-6">
+                <label for="pr-event-type">Event Type (kosong = semua)</label>
+                <input id="pr-event-type" class="pr-mono" type="text" placeholder="usb_inserted, download_created, ..." list="pr-event-type-options" />
+                <datalist id="pr-event-type-options">
+                  <option value="usb_inserted"><option value="usb_removed"><option value="download_created">
+                  <option value="download_deleted"><option value="wallpaper_changed"><option value="theme_changed">
+                  <option value="config_changed"><option value="software_installed"><option value="software_removed">
+                  <option value="software_updated"><option value="peripheral_connected"><option value="peripheral_removed">
+                  <option value="exec_policy">
+                </datalist>
+                <small>Pilihan: <span class="pr-mono">usb_inserted, usb_removed, download_created, download_deleted, wallpaper_changed, theme_changed, config_changed, software_installed, software_removed, software_updated, peripheral_connected, peripheral_removed, exec_policy</span></small>
+              </div>
+              <div class="pr-span-3">
+                <label for="pr-category">Kategori (kosong = semua)</label>
+                <select id="pr-category"><option value="">— Semua kategori —</option></select>
+              </div>
+              <div class="pr-span-3">
+                <label for="pr-app-status">Status Aplikasi (kosong = semua)</label>
+                <select id="pr-app-status"><option value="">— Semua status —</option></select>
+              </div>
             </div>
-            <div class="form-row">
-              <label>Kategori (kosong = semua)</label>
-              <select id="pr-category"><option value="">— Semua kategori —</option></select>
+          </div>
+
+          <div class="pr-group">
+            <p>3. Filter Target Spesifik (Opsional)</p>
+            <div class="pr-grid pr-grid-3">
+              <div>
+                <label for="pr-extension">Ekstensi File (kosong = semua)</label>
+                <input id="pr-extension" class="pr-mono" type="text" placeholder="exe" />
+              </div>
+              <div>
+                <label for="pr-location">Lokasi Eksekusi (kosong = semua)</label>
+                <input id="pr-location" class="pr-mono" type="text" placeholder="downloads, desktop, temp, usb" />
+              </div>
+              <div>
+                <label for="pr-device-group">Device Group (kosong = semua)</label>
+                <input id="pr-device-group" type="text" placeholder="Lantai 1, Lantai 2, ..." />
+              </div>
             </div>
-            <div class="form-row">
-              <label>Status Aplikasi (kosong = semua)</label>
-              <select id="pr-app-status"><option value="">— Semua status —</option></select>
-            </div>
-            <div class="form-row">
-              <label>Ekstensi File (kosong = semua)</label>
-              <input id="pr-extension" type="text" placeholder="exe" />
-            </div>
-            <div class="form-row">
-              <label>Lokasi Eksekusi (kosong = semua)</label>
-              <input id="pr-location" type="text" placeholder="downloads, desktop, temp, usb" />
-            </div>
-            <div class="form-row">
-              <label>Device Group (kosong = semua)</label>
-              <input id="pr-device-group" type="text" placeholder="Lantai 1, Lantai 2, ..." />
-            </div>
-            <div class="form-row">
-              <label>Aksi</label>
-              <select id="pr-action">
-                <option value="log">Log saja</option>
-                <option value="notify">Notify (Telegram/Email)</option>
-                <option value="block">Block (dicatat)</option>
-                <option value="delete">Delete file</option>
-                <option value="kill">Kill process</option>
-              </select>
-            </div>
-            <button class="btn-outline" onclick="createPolicyRule()">Tambah Rule</button>
-          </section>
-          <section>
-            <h3>Rule Aktif</h3>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Nama</th><th>Event</th><th>Kategori</th><th>Status Aplikasi</th><th>Ekstensi</th>
-                    <th>Lokasi</th><th>Group</th><th>Aksi</th><th>Aktif</th><th></th>
-                  </tr>
-                </thead>
-                <tbody id="policy-rules-tbody">
-                  <tr><td colspan="10" class="empty">Memuat…</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+          </div>
+
+          <div class="pr-submit">
+            <button class="pr-btn" onclick="resetPolicyForm()">Reset</button>
+            <button class="pr-btn pr-btn-primary" onclick="createPolicyRule()">+ Tambah Rule</button>
+          </div>
+
+          <div class="pr-section-hdr pr-list-hdr">
+            <div><h3>Rule Aktif</h3><span id="pr-count" class="pc-pill">0 Rule</span></div>
+            <span>Evaluasi berurutan pada setiap agent</span>
+          </div>
+          <div class="table-wrap">
+            <table class="agents-table">
+              <thead>
+                <tr>
+                  <th>Nama</th><th>Event</th><th>Kategori</th><th>Status Aplikasi</th><th>Ekstensi</th>
+                  <th>Lokasi</th><th>Group</th><th>Aksi</th><th class="dp-right">Aktif</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="policy-rules-tbody">
+                <tr><td colspan="10" class="empty">Memuat…</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+
+        <footer class="pr-footer">
+          <span>Perubahan rule otomatis disinkronkan ke seluruh agent aktif.</span>
+          <button class="pr-btn" onclick="closePolicyRules()">Tutup</button>
+        </footer>
+      </section>
     </div>
 
     <!-- ── Settings Modal ────────────────────────────────────────────────────── -->
@@ -786,6 +925,14 @@
             <div class="form-row-check">
               <input id="s-as-enabled" type="checkbox" />
               <label for="s-as-enabled">Matikan PC di luar jam operasional (peringatan 5 menit)</label>
+            </div>
+            <div class="form-row-check">
+              <input id="s-as-report" type="checkbox" />
+              <label for="s-as-report">Kirim laporan Telegram/email jika ada PC menyala di luar jam operasional</label>
+            </div>
+            <div class="form-row-check">
+              <input id="s-as-mute" type="checkbox" />
+              <label for="s-as-mute">Selama jam operasional, jangan kirim notifikasi CPU, RAM, PC online/offline</label>
             </div>
             <div class="form-row">
               <label>Toleransi sebelum buka (menit)</label>
@@ -913,6 +1060,6 @@ Memuat…</pre
       </div>
     </div>
 
-    <script src="/static/app.js?v=3"></script>
+    <script src="/static/app.js?v=16"></script>
   </body>
 </html>
