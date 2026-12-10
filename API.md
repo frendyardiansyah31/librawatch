@@ -17,6 +17,7 @@ Base URL: `http://<server-ip>:<port>` (default port lihat `config.yaml`).
 |---|---|---|
 | GET | `/ws` | WebSocket endpoint, dipakai 60 PC agent untuk connect & kirim metrics |
 | GET | `/` | Serve dashboard `index.html` (masih kena `adminMiddleware` / IP whitelist) |
+| GET | `/m` | Mobile Lite (`dashboard/mobile/`), kena `adminMiddleware`. Login dan token sama dengan desktop; tidak ada endpoint API baru |
 | GET | `/static/*` | Static files dashboard (html/js/css) |
 | POST | `/api/login` | Login, dapat session/token |
 | GET | `/api/file/:filename` | Download file upload (installer) oleh agent, ada proteksi path traversal + extension whitelist |

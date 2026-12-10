@@ -289,6 +289,9 @@ func main() {
 	r.GET("/", adminMiddleware, func(c *gin.Context) {
 		c.File("./dashboard/index.html")
 	})
+	r.GET("/m", adminMiddleware, func(c *gin.Context) {
+		c.File("./dashboard/mobile/index.html")
+	})
 	r.Static("/static", "./dashboard")
 
 	loginLimiter := NewLoginRateLimiter(rateLimitMaxAttempts, rateLimitWindow)
