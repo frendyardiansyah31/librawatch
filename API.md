@@ -210,6 +210,7 @@ dan `skipped_offline`. PC yang masih online 7 menit setelah command memunculkan 
 | GET | `/api/deploy` | List semua deploy job, dengan `summary` (jumlah PC per status) |
 | GET | `/api/deploy/:id` | Detail 1 job + hasil per PC |
 | DELETE | `/api/deploy/:id` | Cancel deploy job |
+| GET | `/api/uploads` | Daftar file yang sudah diupload (`name`, `size`, `modified`), terbaru di atas. `agent.exe` tidak ikut |
 | POST | `/api/upload` | Upload installer (`.exe`, `.msi`, `.bat`, `.ps1` saja). Line ending `.bat` otomatis diubah ke CRLF (LF-only bikin `cmd.exe` salah lompat ke label) |
 
 Deploy `type` yang didukung (divalidasi di `validateDeployRequest`, `server/api.go`):

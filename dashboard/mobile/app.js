@@ -13,6 +13,7 @@ const PARALLEL = 6;
 const WEEK_MS = 7 * 86400000;
 // A shutdown queued for a PC that just dropped off must not fire hours later.
 const EXPIRE_MS = 10 * 60 * 1000;
+const RECENT_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN = 'Stop-Computer -Force';
 
 const SNIPPETS = [
@@ -54,6 +55,9 @@ const ICONS = {
   sys: '<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/>',
   wake: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  clip: '<path d="M15.17 7l-6.58 6.59a2 2 0 1 0 2.82 2.82l6.42-6.58a4 4 0 0 0-5.66-5.66l-6.41 6.58a6 6 0 1 0 8.48 8.49L20.5 13"/>',
+  folder: '<path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z"/>',
+  file: '<path d="M9 12h6m-6 4h6m2 5H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5.6l6.4 6.4V19a2 2 0 0 1-2 2z"/>',
 };
 const svg = (name, size, width = 2, color = 'currentColor') =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -67,6 +71,8 @@ const state = {
   sheet: null,   // {type, target:[ids], id?, ...}
   confirm: null, busy: false, timer: null,
   tab: 'run', cmd: 'gpupdate /force', dCmd: 'gpupdate /force', file: null, args: '/qn /norestart',
+  // Deploy File: 'new' uploads state.file, 'prev' reuses prevFile from the server.
+  fileSrc: 'new', prevFile: null, uploads: null, uploadsError: '', dropOpen: false,
 };
 
 const $ = id => document.getElementById(id);
@@ -465,6 +471,7 @@ function renderLogs() {
 
 function openSheet(sheet) {
   state.sheet = sheet;
+  state.dropOpen = false;
   state.menu = false;
   renderChrome();
   renderSheet();
@@ -575,12 +582,88 @@ function bulkHTML(sheet) {
   const body = state.tab === 'run'
     ? `<label class="field">POWERSHELL / CMD<textarea id="cmd" rows="4" spellcheck="false" autocapitalize="none">${esc(state.cmd)}</textarea></label>
        <button class="btn violet" data-action="run" ${disabled(!state.cmd.trim() || state.busy)}>Run on ${plural(ids.length)}</button>`
-    : `<label class="drop"><input id="file" type="file" accept=".msi,.exe,.ps1">${svg('upload', 24)}
-         <b>${esc(state.file?.name || 'Tap to choose an installer')}</b><small>.msi · .exe · .ps1</small></label>
+    : `${filePickerHTML()}
        <label class="field">SILENT INSTALL ARGUMENTS<input id="args" value="${esc(state.args)}" spellcheck="false" autocapitalize="none"></label>
-       <button class="btn violet" data-action="deploy-file" ${disabled(!state.file || state.busy)}>${
-        state.busy ? 'Uploading…' : 'Deploy to ' + plural(ids.length)}</button>`;
+       <button class="btn violet" data-action="deploy-file" ${disabled(!pickedFile() || state.busy)}>${
+        !state.busy ? 'Deploy to ' + plural(ids.length) : state.fileSrc === 'new' ? 'Uploading…' : 'Sending…'}</button>`;
   return head + `<div class="col g14">${segs('tab', [['run', 'Run Command'], ['file', 'Deploy File']], state.tab)}${body}</div>`;
+}
+
+const pickedFile = () => state.fileSrc === 'new' ? state.file : state.prevFile;
+const fileSize = bytes => bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
+const extOf = name => name.split('.').pop().toLowerCase();
+
+// Not in the mockup: upload a new installer or pick one already on the server.
+function filePickerHTML() {
+  const isNew = state.fileSrc === 'new';
+  const tab = (src, icon, label) =>
+    `<button class="src ${state.fileSrc === src ? 'on' : ''}" data-src="${src}" aria-pressed="${state.fileSrc === src}">${svg(icon, 14)}${label}</button>`;
+  const file = state.file;
+
+  const panel = isNew
+    ? `<div class="pick">
+         <label class="pick-btn">${svg('clip', 14)}Choose File<input id="file" type="file" accept=".msi,.exe,.ps1,.bat"></label>
+         <span class="pick-name ${file ? 'set' : ''}">${file ? esc(`${file.name} (${fileSize(file.size)})`) : 'No file chosen'}</span>
+         ${file ? `<button class="pick-clear" data-action="clear-file" aria-label="Remove file">${svg('close', 16)}</button>` : ''}
+         ${svg('upload', 16)}
+       </div>`
+    : `<div class="dd">
+         <button class="pick dd-btn" data-action="toggle-files" aria-expanded="${state.dropOpen}">
+           ${svg('file', 16)}
+           <span class="pick-name ${state.prevFile ? 'set' : ''}">${state.prevFile
+             ? esc(`${state.prevFile.name} (${fileSize(state.prevFile.size)})`) : 'Select a previously uploaded file...'}</span>
+           ${svg('chevron', 16)}
+         </button>
+         ${state.dropOpen ? fileListHTML() : ''}
+       </div>`;
+
+  return `<div class="col">
+    <div class="src-head"><span>INSTALLER FILE</span>
+      <div class="src-tabs">${tab('new', 'upload', 'Upload New')}${tab('prev', 'folder', 'Previously Added')}</div></div>
+    ${panel}
+    <p class="src-help">.msi · .exe · .ps1 · .bat (max. 500MB)${isNew
+      ? ' • Or <button data-src="prev">Previously Added</button> to select from your library' : ''}</p>
+  </div>`;
+}
+
+function fileListHTML() {
+  const message = text => `<li class="dd-msg">${esc(text)}</li>`;
+  const recent = f => Date.now() - new Date(f.modified) < RECENT_MS;
+  const items = state.uploadsError ? message('Could not load files: ' + state.uploadsError)
+    : !state.uploads ? message('Loading…')
+    : !state.uploads.length ? message('No uploaded files yet')
+    : state.uploads.map(f => `<li><button class="dd-item" data-prev="${esc(f.name)}">
+        <span class="ext ext-${esc(extOf(f.name))}">${esc(extOf(f.name).toUpperCase())}</span>
+        <span class="tx"><span class="tl">${esc(f.name)}</span><span class="ts">${esc(fileSize(f.size) + ' · ' + when(f.modified, true))}</span></span>
+        ${recent(f) ? '<span class="recent">Recent</span>' : ''}</button></li>`).join('');
+  return `<div class="dd-menu"><ul>${items}</ul>
+    <div class="dd-foot">${svg('folder', 14)}<span>Reading from <code>/uploads</code></span></div></div>`;
+}
+
+// The list is read again each time it opens, so a file uploaded elsewhere shows up.
+async function loadUploads() {
+  state.uploadsError = '';
+  try {
+    state.uploads = await api('GET', '/uploads');
+    if (state.prevFile) state.prevFile = state.uploads.find(f => f.name === state.prevFile.name) || null;
+  } catch (e) {
+    state.uploadsError = e.message;
+  }
+  // Not while typing: redrawing would drop the keyboard.
+  if (state.sheet && !/TEXTAREA|INPUT/.test(document.activeElement?.tagName)) renderSheet();
+}
+
+function toggleFiles() {
+  state.dropOpen = !state.dropOpen;
+  renderSheet();
+  if (state.dropOpen) loadUploads();
+}
+
+// Removes only the menu: a full redraw would drop focus from the field just tapped.
+function closeFiles() {
+  state.dropOpen = false;
+  document.querySelector('.dd-menu')?.remove();
+  document.querySelector('.dd-btn')?.setAttribute('aria-expanded', 'false');
 }
 
 // Per-PC results of one job. Not in the mockup, but without it a failed
@@ -730,14 +813,19 @@ function runBulk(ids) {
 }
 
 function deployFile(ids) {
-  const file = state.file;
+  const file = pickedFile(), isNew = state.fileSrc === 'new';
   if (!file) return;
+  state.dropOpen = false;
   perform(async () => {
-    const form = new FormData();
-    form.append('file', file);
-    const { filename } = await api('POST', '/upload', form);
+    let filename = file.name;
+    if (isNew) {
+      const form = new FormData();
+      form.append('file', file);
+      ({ filename } = await api('POST', '/upload', form));
+    }
     await deploy('file_deploy', filename, ids, { args: state.args.trim() });
-    state.file = null;
+    if (isNew) state.file = null;
+    else state.prevFile = null;
     toast(`Deploying ${filename} to ${plural(ids.length)}`);
   });
 }
@@ -820,6 +908,8 @@ const ACTIONS = {
   run: () => runBulk(state.sheet.target),
   'run-one': runOne,
   'deploy-file': () => deployFile(state.sheet.target),
+  'clear-file': () => { state.file = null; renderSheet(); },
+  'toggle-files': toggleFiles,
   'cancel-job': cancelJob,
   'confirm-cancel': () => { state.confirm = null; renderConfirm(); },
   'confirm-ok': () => {
@@ -853,7 +943,19 @@ document.addEventListener('click', event => {
   else if (d.mode) { if (d.mode !== netOf(byId(state.sheet.id))) setNetwork(d.mode, state.sheet.target); }
   else if (d.pickMode) { state.sheet.mode = d.pickMode; renderSheet(); }
   else if (d.tab) { state.tab = d.tab; renderSheet(); }
+  else if (d.src) { state.fileSrc = d.src; state.dropOpen = false; renderSheet(); }
+  else if (d.prev) {
+    state.prevFile = state.uploads.find(f => f.name === d.prev) || null;
+    state.dropOpen = false;
+    renderSheet();
+  }
   else if (d.snip) { state.dCmd = SNIPPETS[d.snip][0]; state.sheet.out = null; renderSheet(); }
+});
+
+// A tap outside the file list closes it. closest() still works if the handler
+// above already redrew the sheet, because the old subtree keeps its parents.
+document.addEventListener('click', event => {
+  if (state.dropOpen && !event.target.closest('.dd')) closeFiles();
 });
 
 // Typing updates state and the button only, so the field keeps focus.
