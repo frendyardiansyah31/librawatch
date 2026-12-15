@@ -17,6 +17,7 @@ func TestIsDestructivePayload(t *testing.T) {
 
 		// shutdown.exe / shutdown with a power-state flag.
 		{"shutdown /s", "exec", "shutdown.exe /s /t 0", true},
+		{"auto shutdown", "exec", "shutdown.exe /s /f /t 300 /c 'The library is closing.'", true},
 		{"shutdown /r", "exec", "shutdown /r /t 0", true},
 		{"shutdown -s dashes", "exec", "shutdown.exe -s -t 00", true},
 		{"shutdown full path", "exec", `C:\Windows\System32\shutdown.exe /r`, true},

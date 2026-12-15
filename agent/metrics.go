@@ -116,7 +116,7 @@ func collectMetrics(agentID, hostname, ip, osName, meshID, macAddress string) (*
 		RAM:            round2(memStat.UsedPercent),
 		MeshID:         meshID,
 		Processes:      list,
-		AgentVersion:   agentVersion,
+		AgentVersion:   reportedVersion(),
 		WindowsVersion: getWindowsVersion(),
 		DiskCapacityGB: getDiskCapacityGB(),
 		MacAddress:     macAddress,

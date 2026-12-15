@@ -81,6 +81,11 @@ func validateDeployRequest(typ, payload, args string) error {
 			return fmt.Errorf("args contains invalid characters")
 		}
 
+	case "agent_update":
+		if payload != agentBuildFile {
+			return fmt.Errorf("agent_update payload must be %s", agentBuildFile)
+		}
+
 	case "deepfreeze":
 		allowed := map[string]bool{"thaw": true, "freeze": true, "query_df": true}
 		if !allowed[payload] {
@@ -137,6 +142,12 @@ func bumpPolicyVersionAndBroadcast(db *DB, hub *Hub) {
 	}
 	hub.BroadcastPolicyUpdate()
 }
+
+// agentBuildFile is the uploaded binary that agent_update jobs install.
+const agentBuildFile = "agent.exe"
+
+// defaultDeployExpiry applies to POST /api/deploy when expire_at is empty.
+const defaultDeployExpiry = 24 * time.Hour
 
 func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter, deployer *Deployer, uploadsPath string, maxUploadMB int64, deepFreezePassword string) {
 	// ── Agents ──────────────────────────────────────────────────────────
@@ -319,12 +330,38 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			MeshID      *string `json:"mesh_id"`
 			DeviceGroup *string `json:"device_group"`
 			Floor       *string `json:"floor"`
+			// Reason and until are only read together with the exempt flag.
+			AutoShutdownExempt *bool  `json:"auto_shutdown_exempt"`
+			ExemptReason       string `json:"auto_shutdown_exempt_reason"`
+			ExemptUntil        string `json:"auto_shutdown_exempt_until"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		agentID := c.Param("id")
+		if req.AutoShutdownExempt != nil {
+			if len(req.ExemptReason) > maxExemptReasonLen {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "auto_shutdown_exempt_reason is too long"})
+				return
+			}
+			if _, err := time.Parse("2006-01-02", req.ExemptUntil); req.ExemptUntil != "" && err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "auto_shutdown_exempt_until must be YYYY-MM-DD"})
+				return
+			}
+			if err := db.SetAgentAutoShutdownExempt(agentID, *req.AutoShutdownExempt, req.ExemptReason, req.ExemptUntil); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+			if *req.AutoShutdownExempt {
+				if err := db.CancelPendingAutoShutdown(agentID); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+			}
+			db.InsertAuditLog("auto_shutdown_exempt", agentID,
+				fmt.Sprintf("exempt=%t until=%s reason=%s", *req.AutoShutdownExempt, req.ExemptUntil, req.ExemptReason), c.ClientIP())
+		}
 		if req.MeshID != nil {
 			if err := db.SetAgentMeshID(agentID, *req.MeshID); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -613,6 +650,11 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			}
 		}
 
+		if err := validateAutoShutdownSettings(req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
 		for k, v := range req {
 			var val string
 			switch tv := v.(type) {
@@ -629,6 +671,27 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 				return
 			}
 		}
+
+		for _, k := range []string{settingAutoShutdownEnabled, settingAutoShutdownSchedule, settingAutoShutdownGrace, settingAfterHoursReport, settingMuteOpenHours} {
+			if v, ok := req[k]; ok {
+				db.InsertAuditLog("update_setting", k, fmt.Sprintf("%v", v), c.ClientIP())
+			}
+		}
+		if v, ok := req[settingAutoShutdownEnabled]; ok && !parseBoolSetting(fmt.Sprintf("%v", v)) {
+			if err := db.CancelPendingAutoShutdown(""); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+		}
+
+		// Push the new SSID allowlist to online agents right away (agent/wifi.go)
+		// instead of making them wait for their next reconnect.
+		if _, ok := req["wifi_target_ssids"]; ok {
+			hub.BroadcastWifiConfig()
+		} else if _, ok := req["wifi_allowed_ssids"]; ok {
+			hub.BroadcastWifiConfig()
+		}
+
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
@@ -705,6 +768,10 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 				return
 			}
 			expireAt = &t
+		} else {
+			// Without an expiry a job for a switched-off PC waits forever.
+			t := nowWIB().Add(defaultDeployExpiry)
+			expireAt = &t
 		}
 		maxRetry := deployer.DefaultMaxRetry()
 		if req.MaxRetry != nil {
@@ -742,7 +809,7 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 
 	api.DELETE("/deploy/:id", func(c *gin.Context) {
 		jobID := c.Param("id")
-		if err := db.CancelDeployJob(jobID); err != nil {
+		if err := deployer.CancelJob(jobID); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -769,6 +836,31 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 		c.JSON(http.StatusOK, gin.H{"job": job, "results": results})
 	})
 
+	api.GET("/agent-build", func(c *gin.Context) {
+		info, err := os.Stat(filepath.Join(uploadsPath, agentBuildFile))
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"exists": false})
+			return
+		}
+		sum, err := deployer.fileChecksum(agentBuildFile)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"exists": true, "sha": sum[:8], "size": info.Size(), "uploaded_at": info.ModTime(),
+		})
+	})
+
+	api.GET("/uploads", func(c *gin.Context) {
+		files, err := listUploads(uploadsPath)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, files)
+	})
+
 	api.POST("/upload", func(c *gin.Context) {
 		file, err := c.FormFile("file")
 		if err != nil {
@@ -790,7 +882,11 @@ func RegisterAPIRoutes(api *gin.RouterGroup, db *DB, hub *Hub, alerter *Alerter,
 			return
 		}
 		dest := filepath.Join(uploadsPath, filename)
-		if err := c.SaveUploadedFile(file, dest); err != nil {
+		data, err := readUpload(file, ext)
+		if err == nil {
+			err = writeUpload(dest, data)
+		}
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

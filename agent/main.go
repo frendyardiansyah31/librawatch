@@ -82,6 +82,12 @@ func (p *agentProgram) Start(_ service.Service) error {
 // disconnected, the same at-most-effort behavior sendMetrics already has, so
 // there's no need to gate watcher startup on a live connection.
 func startEventWatchers(ctx context.Context, agentID string) {
+	// One-shot, not a watcher: covers the "PC just booted, WiFi already
+	// active" case. The "network just switched to WiFi" case is covered
+	// separately by network.go's reconcileNetworkMode calling this same
+	// function after it enables the WiFi adapter (see agent/wifi.go).
+	go runWifiSSIDCheckOnce(agentID, "startup")
+
 	go startUSBWatch(ctx, agentID)
 	go startPeripheralWatch(ctx, agentID)
 	go startDownloadWatch(ctx, agentID)
@@ -91,6 +97,7 @@ func startEventWatchers(ctx context.Context, agentID string) {
 	go startSoftwareInventoryLoop(ctx, agentID)
 	go startProcessStartWatch(ctx, agentID)
 	go startUSBPopupWatch(ctx) // event-driven, local-only, doesn't report to server
+	go startNetworkOverrideWatch(ctx, agentID) // Local Network Override detector, docs/NETWORK-OVERRIDE-PLAN.md M2
 }
 
 func (p *agentProgram) Stop(_ service.Service) error {
@@ -206,6 +213,7 @@ func main() {
 	}
 
 	initPolicyCache()
+	initNetworkOverride()
 
 	serverURL := getServerURL()
 	serverBaseURL = strings.Replace(serverURL, "ws://", "http://", 1)
@@ -387,6 +395,7 @@ func runSession(ctx context.Context, conn *websocket.Conn, agentID string) error
 		return fmt.Errorf("initial metrics: %w", err)
 	}
 	replayPendingResults()
+	onServerConnected()
 	sendPolicyVersionCheck(agentID)
 
 	done := make(chan error, 1)
@@ -461,7 +470,7 @@ func handleServerMessage(agentID string, data []byte) {
 	// deduplicates by job_id and rejects expired commands (see cmdqueue.go).
 	// Never execute these straight from the read loop.
 	case "exec", "winget", "msiexec_uninstall", "quiet_uninstall", "file_deploy",
-		"deepfreeze", "install_ssh", "network_mode":
+		"deepfreeze", "install_ssh", "network_mode", "agent_update":
 		submitCommand(agentID, msgType, msg)
 
 	// Fast / read-only / idempotent — safe to run as their own goroutines.
@@ -477,6 +486,8 @@ func handleServerMessage(agentID string, data []byte) {
 		go clearPendingResult(jobID)
 	case "policy_update":
 		go handlePolicyUpdate(msg)
+	case "wifi_config":
+		go handleWifiConfig(msg)
 	}
 }
 

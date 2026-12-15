@@ -146,7 +146,7 @@ func TestUpdateDeployResult_RetryBoundary(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		newRetryCount := r.RetryCount + 1
-		if _, err := db.UpdateDeployResult(r.JobID, r.AgentID, "pending", "Lease timeout: retrying", nil, nil, &newRetryCount, nil); err != nil {
+		if _, err := db.UpdateDeployResult(r.JobID, r.AgentID, "pending", "Lease timeout: retrying", nil, nil, &newRetryCount); err != nil {
 			t.Fatalf("requeue: %v", err)
 		}
 		// Re-claim + re-expire to simulate another lease timeout.
@@ -164,7 +164,7 @@ func TestUpdateDeployResult_RetryBoundary(t *testing.T) {
 	if r.RetryCount+1 <= r.MaxRetry {
 		t.Fatalf("expected retry budget exhausted, retry_count=%d max_retry=%d", r.RetryCount, r.MaxRetry)
 	}
-	if _, err := db.UpdateDeployResult(r.JobID, r.AgentID, "failed", "Lease timeout: retry limit exceeded", nil, nil, nil, nil); err != nil {
+	if _, err := db.UpdateDeployResult(r.JobID, r.AgentID, "failed", "Lease timeout: retry limit exceeded", nil, nil, nil); err != nil {
 		t.Fatalf("fail: %v", err)
 	}
 
@@ -277,7 +277,7 @@ func TestUpdateDeployResult_CancelledCannotBeOverwritten(t *testing.T) {
 	}
 
 	// A late real agent reply must not overwrite the cancellation.
-	if _, err := db.UpdateDeployResult(job.ID, "agent-1", "success", "too late", nil, nil, nil, nil); err != nil {
+	if _, err := db.UpdateDeployResult(job.ID, "agent-1", "success", "too late", nil, nil, nil); err != nil {
 		t.Fatalf("update after cancel: %v", err)
 	}
 

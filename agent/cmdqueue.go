@@ -30,6 +30,7 @@ var serialCommandTypes = map[string]bool{
 	"msiexec_uninstall": true,
 	"quiet_uninstall":   true,
 	"install_ssh":       true,
+	"agent_update":      true,
 }
 
 type incomingCommand struct {
@@ -153,14 +154,29 @@ func runCommandHandler(agentID string, cmd incomingCommand) {
 		executeQuietUninstall(agentID, cmd.Raw)
 	case "file_deploy":
 		deployFile(agentID, cmd.Raw)
+	case "agent_update":
+		updateAgent(agentID, cmd.Raw)
 	case "deepfreeze":
 		handleDeepFreeze(agentID, cmd.Raw)
 	case "install_ssh":
 		handleInstallSSH(agentID, cmd.Raw)
 	case "network_mode":
-		mode, _ := cmd.Raw["network_mode"].(string)
-		reconcileNetworkMode(agentID, mode)
+		mode, explicit := parseNetworkModeCommand(cmd.Raw)
+		reconcileNetworkMode(agentID, mode, explicit)
 	}
+}
+
+// parseNetworkModeCommand extracts a network_mode command's two fields from
+// the raw decoded message. explicit mirrors server/hub.go's OutgoingMessage.
+// Explicit — true only for an admin-triggered push (SetNetworkMode's two
+// callers); absent (the type assertion's ok=false branch) on the passive
+// reconnect re-announcement (handleMetrics) or a pre-M1 server build, both of
+// which produce identical JSON per OutgoingMessage's omitempty tag, so both
+// correctly default to explicit=false here with no special-casing needed.
+func parseNetworkModeCommand(raw map[string]interface{}) (mode string, explicit bool) {
+	mode, _ = raw["network_mode"].(string)
+	explicit, _ = raw["explicit"].(bool)
+	return mode, explicit
 }
 
 func parseExpireAt(msg map[string]interface{}) *time.Time {

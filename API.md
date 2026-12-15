@@ -17,6 +17,7 @@ Base URL: `http://<server-ip>:<port>` (default port lihat `config.yaml`).
 |---|---|---|
 | GET | `/ws` | WebSocket endpoint, dipakai 60 PC agent untuk connect & kirim metrics |
 | GET | `/` | Serve dashboard `index.html` (masih kena `adminMiddleware` / IP whitelist) |
+| GET | `/m` | Mobile Lite (`dashboard/mobile/`), kena `adminMiddleware`. Login dan token sama dengan desktop; tidak ada endpoint API baru |
 | GET | `/static/*` | Static files dashboard (html/js/css) |
 | POST | `/api/login` | Login, dapat session/token |
 | GET | `/api/file/:filename` | Download file upload (installer) oleh agent, ada proteksi path traversal + extension whitelist |
@@ -74,8 +75,8 @@ Alert types: `cpu_high`, `ram_high` (threshold + 3x consecutive check), `blackli
 ### Settings
 | Method | Path | Fungsi |
 |---|---|---|
-| GET | `/api/settings` | Ambil semua setting (threshold CPU/RAM, Telegram, Email, blacklist, wol_networks, floor_map_layout, dll) |
-| POST | `/api/settings` | Update setting (key-value, langsung berlaku tanpa restart) |
+| GET | `/api/settings` | Ambil semua setting (threshold CPU/RAM, Telegram, Email, blacklist, wol_networks, wifi_target_ssids, wifi_allowed_ssids, floor_map_layout, dll) |
+| POST | `/api/settings` | Update setting (key-value, langsung berlaku tanpa restart). Khusus `wifi_target_ssids`/`wifi_allowed_ssids`: langsung di-broadcast ke semua agent yang online lewat WS (`wifi_config` message), gak nunggu reconnect (lihat `agent/wifi.go` — SSID auto-connect ke `UIII Library`, forget SSID di luar allowlist) |
 
 ### Applications (Application Catalog — Phase 1)
 | Method | Path | Fungsi |
@@ -166,6 +167,30 @@ SYSTEM lewat Task Scheduler sehingga punya akses ini) — kode-nya pakai pola
 selain `mesh_id` yang sudah ada — keduanya sekarang pakai pointer JSON supaya bisa update
 salah satu tanpa mereset yang lain.
 
+### Auto shutdown (`server/autoshutdown.go`)
+Di luar jam operasional, server mengirim `shutdown.exe /s /f /t 300` (peringatan 5 menit) ke PC
+yang online dan tidak dikecualikan. Agent tidak perlu perubahan.
+
+`PATCH /api/agents/:id` menerima exception per PC. `reason` dan `until` hanya dibaca bersama flag-nya:
+```json
+{"auto_shutdown_exempt": true, "auto_shutdown_exempt_reason": "server", "auto_shutdown_exempt_until": "2026-12-31"}
+```
+`until` kosong = permanen. `GET /api/agents` mengembalikan ketiga field itu.
+
+Key di `GET/POST /api/settings`:
+
+| Key | Default | Isi |
+|---|---|---|
+| `auto_shutdown_enabled` | `false` | Mematikan fitur juga membatalkan command yang belum terkirim |
+| `after_hours_report_enabled` | `true` | Laporan Telegram/email berisi PC (tidak dikecualikan) yang menyala di luar jam operasional. Satu kali per PC per periode tutup, mulai 2 menit setelah jam tutup. Jalan walau auto shutdown mati |
+| `mute_alerts_open_hours` | `true` | Alert CPU, RAM, offline dan recovery tidak dikirim ke Telegram/email selama jam operasional (tetap tercatat di dashboard) |
+| `auto_shutdown_open_grace_minutes` | `30` | 0-180, tidak ada sweep sekian menit sebelum buka |
+| `auto_shutdown_schedule` | Sen-Jum 09-21, Sab 09-16 | `[{"day":1,"open":"09:00","close":"21:00"}]`, `day` 0 = Minggu, hari tanpa entry = tutup. Array kosong = tidak pernah jalan |
+
+Riwayat ada di `GET /api/deploy` (`created_by: "auto-shutdown"`), status tambahan `skipped_exempt`
+dan `skipped_offline`. PC yang masih online 7 menit setelah command memunculkan alert
+`auto_shutdown_failed`. Command yang sudah terkirim hanya bisa dibatalkan dengan `shutdown /a`.
+
 ### Audit
 | Method | Path | Fungsi |
 |---|---|---|
@@ -180,11 +205,13 @@ salah satu tanpa mereset yang lain.
 ### Deploy
 | Method | Path | Fungsi |
 |---|---|---|
-| POST | `/api/deploy` | Buat deploy job baru ke satu/banyak PC (body: `type`, `payload`, `args`, `targets[]`) |
-| GET | `/api/deploy` | List semua deploy job |
+| POST | `/api/deploy` | Buat deploy job baru ke satu/banyak PC (body: `type`, `payload`, `args`, `targets[]`). `expire_at` kosong = kedaluwarsa 24 jam |
+| GET | `/api/agent-build` | Info `agent.exe` di folder uploads (`exists`, `sha`, `size`, `uploaded_at`). Job `type: "agent_update"`, `payload: "agent.exe"` memasang file itu di PC target |
+| GET | `/api/deploy` | List semua deploy job, dengan `summary` (jumlah PC per status) |
 | GET | `/api/deploy/:id` | Detail 1 job + hasil per PC |
 | DELETE | `/api/deploy/:id` | Cancel deploy job |
-| POST | `/api/upload` | Upload installer (`.exe`, `.msi`, `.bat`, `.ps1` saja) |
+| GET | `/api/uploads` | Daftar file yang sudah diupload (`name`, `size`, `modified`), terbaru di atas. `agent.exe` tidak ikut |
+| POST | `/api/upload` | Upload installer (`.exe`, `.msi`, `.bat`, `.ps1` saja). Line ending `.bat` otomatis diubah ke CRLF (LF-only bikin `cmd.exe` salah lompat ke label) |
 
 Deploy `type` yang didukung (divalidasi di `validateDeployRequest`, `server/api.go`):
 - `exec` — jalankan PowerShell command bebas (max 8192 karakter)
@@ -241,6 +268,58 @@ Kalau tidak ada komputer yang cocok dengan filter: `200 OK` dengan array kosong 
 untuk `floor`/`hostname` karena keduanya kolom free-text di `agents` (sama seperti `PATCH
 /api/agents/:id`) — tidak ada enum untuk divalidasi, nilai apa pun yang tidak match cukup
 menghasilkan array kosong.
+
+## Kiosk PC resepsionis (`server/kiosk.go`)
+
+Tidak pakai login dashboard. Pakai `Authorization: Bearer <token>` dengan dua token di `config.yaml`:
+`auth.kiosk_api_token` (Next.js) dan `auth.kiosk_pc_token` (app kiosk). Token kosong = selalu `401`.
+Kalau keduanya diisi sama, API management dimatikan.
+
+| Method | Path | Token | `admin_cidrs` | Fungsi |
+|---|---|---|---|---|
+| POST | `/api/v1/kiosk-heartbeat` | PC | tidak | PC lapor status, terima config dan command. Dipanggil tiap 5 detik |
+| GET | `/api/v1/kiosks` | API | ya | Daftar PC, status, config, command terakhir |
+| PUT | `/api/v1/kiosks/:name/config` | API | ya | Simpan config |
+| POST | `/api/v1/kiosks/:name/command` | API | ya | Buat command |
+
+`:name` = nama komputer Windows, tidak case-sensitive (disimpan huruf besar). PC muncul sendiri setelah
+heartbeat pertama; `404` kalau belum pernah.
+
+**Heartbeat**
+
+```json
+{"pcName":"RECEPTION-01","appVersion":"1.1.0","appliedVersion":1,
+ "url":"https://checkin-library.uiii.ac.id/","browserRunning":true,"configError":"",
+ "commandResult":{"id":"<commandId>","ok":true,"error":""}}
+```
+
+```json
+{"config":{"version":2,"enabled":true,"url":"https://checkin-library.uiii.ac.id/","idleSeconds":360},
+ "command":{"id":"<commandId>","name":"reopen_browser"}}
+```
+
+- `config` = `null` sampai config pertama disimpan. `command` = `null` kalau tidak ada.
+- `commandResult` opsional, hanya diterima untuk command yang sudah `delivered` dengan `id` yang cocok.
+- Fragment di `url` (`#...`) dibuang sebelum disimpan.
+
+**Config**: `{"enabled":true,"url":"https://...","idleSeconds":360,"requestedBy":"admin"}` ke `{"configVersion":2}`.
+`url` tanpa fragment dan userinfo, dan harus terdaftar di setting `kiosk_allowed_hosts` (JSON array,
+default `["checkin-library.uiii.ac.id"]`, ubah lewat `POST /api/settings`). Isi entry:
+
+- `"nama.host"` mengizinkan `https` di host itu.
+- `"http://host:port"` mengizinkan `http` biasa, hanya untuk host dan port itu. Untuk server LAN tanpa TLS.
+
+`POST /api/settings` mengganti seluruh array, jadi kirim semua entry sekaligus. `idleSeconds` 10-86400.
+
+**Command**: `{"name":"reopen_browser"|"restart_app","requestedBy":"admin"}` ke
+`{"commandId","status":"pending","expiresAt"}`. `409` kalau masih ada yang `pending`.
+
+Status command: `pending`, `delivered`, `ok`, `error`, `expired`. Command dikirim paling banyak sekali:
+kalau balasan heartbeat hilang, statusnya tetap `delivered` dan harus dibuat ulang manual. `pending` lebih
+dari 60 detik jadi `expired`. `online` = heartbeat dalam 20 detik terakhir.
+
+Perubahan config dan command tercatat di audit log (`kiosk_config`, `kiosk_command`). Belum ada endpoint
+untuk menghapus PC; baris lama harus dihapus langsung dari tabel `kiosk_pcs`.
 
 ## MCP (Model Context Protocol) — untuk OpenClaw/bot, bukan dashboard
 

@@ -85,6 +85,22 @@ The agent always runs as **SYSTEM / Session 0**, not as the logged-in user. UI f
 
 Setting up WinRM for `push_all.ps1` is annoying but required if you want fleet deploy — it has to be enabled on every target and the local admin account has to be the same on all PCs. To uninstall one PC: `deploy/uninstall.bat` (Admin). The agent ID stays in `C:\LibraryAgent\id.txt` so a re-install keeps the same identity.
 
+### Update from the dashboard
+
+Deploy > **Update Agent**: pick the new `agent.exe`, select PCs, click. A PC whose new agent can't reach the server puts the old one back (log: `C:\LibraryAgent\update.log`).
+
+Agents built before 2026-12-07 don't know this job, so update them one last time the old way. Not yet tried on a real PC.
+
+### Did the update actually land?
+
+A deploy job saying `success` doesn't prove the agent was replaced. Run this from Deploy > PowerShell:
+
+```powershell
+if ((Get-Item C:\LibraryAgent\agent.exe).Length -eq 10672640) { "updated" } else { "OLD"; exit 1 }
+```
+
+`10672640` is the size of the 2026-12-07 build. Change it after every rebuild (`(Get-Item deploy\agent.exe).Length`). Size is a rough check, two different builds could match; compare `Get-FileHash` if you need to be sure.
+
 ## Production — server as a Windows Service
 
 ```

@@ -140,6 +140,8 @@ the seed-once keys above; `GET /api/settings` is the live source of truth.
 | `auto_kill_enabled` | Whether a blacklisted-app alert also kills the process | `false` | config | Dashboard toggle only |
 | `smtp_tls` | Email transport security | `starttls` | config | `ssl` (implicit TLS) or `starttls`/empty (`buildDialer`, `server/alert.go`) |
 | `wol_broadcast_address` | Old single-broadcast WoL setting, pre-`wol_networks` | — | config | **DEPRECATED**, superseded by `wol_networks`. Current code only reads it to emit a migration warning; never writes it. Left documented so nobody wonders what it was. |
+| `wifi_target_ssids` | SSIDs (JSON array) the agent tries to auto-connect to when its WiFi adapter is on but joined to nothing | `["UIII Library"]` | config | Tried in order, only the first is used today. If the SSID's WLAN profile is missing (e.g. previously forgotten), the agent auto-provisions it as an **open network** (no password, no 802.1x) and retries once — see `agent/wifi.go`'s `provisionOpenProfile`. It never generates, stores, or transmits credentials, so only list SSIDs that are genuinely open here; a secured SSID just fails to connect (harmlessly) after provisioning. |
+| `wifi_allowed_ssids` | SSIDs (JSON array) the agent leaves alone; anything else it's connected to gets disconnected + its profile deleted | `["UIII CampusNet","UIII CampusNet 2","UIII Library","UIII Library 2"]` | config | Pushed to online agents immediately on `POST /api/settings` (`Hub.BroadcastWifiConfig`); otherwise picked up on the agent's next connect/reconnect. |
 
 ---
 

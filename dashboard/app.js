@@ -6,6 +6,7 @@ let selectedAgents = new Set();
 let deployTargets = new Set();
 let uploadedFile  = null;
 let expandedRows  = new Set();
+let allProcs      = new Set(); // detail panels showing more than the top 6
 let deployPollers = {};
 let refreshTimer  = null;
 let meshBaseURL   = '';
@@ -115,6 +116,17 @@ function timeSince(str) {
   return Math.floor(s / 86400) + ' hari lalu';
 }
 
+// 09/12/2026 12:52:30 — date and clock down to the second, Jakarta time.
+function fmtDateTime(str) {
+  const d = new Date(str);
+  if (!str || isNaN(d)) return '—';
+  return d.toLocaleString('en-GB', {
+    timeZone: 'Asia/Jakarta', hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).replace(',', '');
+}
+
 function fmtTime(str) {
   if (!str) return '—';
   const d = new Date(str);
@@ -138,7 +150,9 @@ function barHtml(pct) {
 function alertLabel(type) {
   return { cpu_high:'CPU Tinggi', ram_high:'RAM Tinggi', offline:'Offline',
            recovery:'Online Kembali', blacklisted_app:'Aplikasi Terlarang',
-           peripheral_removed:'Perangkat Terlepas', deploy_failed:'Deploy Gagal' }[type] || type;
+           peripheral_removed:'Perangkat Terlepas', deploy_failed:'Deploy Gagal',
+           auto_shutdown_failed:'Auto Shutdown Gagal',
+           after_hours_online:'Nyala di Luar Jam' }[type] || type;
 }
 
 function agentName(id) {
@@ -182,6 +196,12 @@ function showTab(name) {
   }
 }
 
+// ── Sidebar ────────────────────────────────────────────────────────────────
+function toggleRail() {
+  const open = document.body.classList.toggle('rail-open');
+  localStorage.setItem('rail_open', open ? '1' : '0');
+}
+
 // ── Agents Tab ─────────────────────────────────────────────────────────────
 async function loadAgents() {
   try {
@@ -199,19 +219,25 @@ async function loadAgents() {
   } catch (e) {
     console.error('loadAgents:', e);
     const tbody = document.getElementById('agents-tbody');
-    if (tbody) tbody.innerHTML = `<tr><td colspan="12" class="empty" style="color:#dc2626">Gagal memuat data: ${esc(e.message)}</td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="14" class="empty" style="color:#dc2626">Gagal memuat data: ${esc(e.message)}</td></tr>`;
   }
 }
 
 function renderAgents(agents) {
   const tbody = document.getElementById('agents-tbody');
   if (!agents.length) {
-    tbody.innerHTML = '<tr><td colspan="12" class="empty">Belum ada agent yang terhubung</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="14" class="empty">Belum ada agent yang terhubung</td></tr>';
     updateAgentSelectionToolbar();
     return;
   }
 
-  const prevExpanded = new Set(expandedRows);
+  // The 10s refresh rebuilds the table; don't wipe an unsaved exception form.
+  if (tbody.querySelector('.exempt-control.dirty')) return;
+  if (document.activeElement && document.activeElement.matches('.agents-table .device-group-input')) return;
+
+  // Keep open detail rows across the rebuild so they refresh in place instead
+  // of flashing "Memuat…" every time.
+  const openDetails = new Map([...tbody.querySelectorAll('.detail-row')].map(tr => [tr.id, tr]));
   tbody.innerHTML = '';
 
   agents.forEach(ag => {
@@ -223,41 +249,39 @@ function renderAgents(agents) {
       ? `<a class="btn-sm" href="${esc(meshBaseURL)}" target="_blank" rel="noopener">MeshCentral</a>`
       : `<button class="btn-sm" disabled>MeshCentral</button>`;
 
+    const online = ag.status === 'online';
+    const id = esc(ag.id);
+    const remote = (meshBaseURL && ag.mesh_id)
+      ? `<a class="qa qa-primary" href="${esc(meshBaseURL)}" target="_blank" rel="noopener">Remote</a>`
+      : `<button class="qa qa-primary" disabled title="MeshCentral belum diset">Remote</button>`;
+
     tr.innerHTML = `
+      <td class="pc-chevron">${expandedRows.has(ag.id) ? '▾' : '▸'}</td>
       <td onclick="event.stopPropagation()">
-        <input type="checkbox" class="agent-select-checkbox"
-          ${selectedAgents.has(ag.id) ? 'checked' : ''}
-          onchange="toggleAgentSelected('${esc(ag.id)}', this.checked)">
+        <input type="checkbox" class="agent-select-checkbox" ${selectedAgents.has(ag.id) ? 'checked' : ''}
+          onchange="toggleAgentSelected('${id}', this.checked)">
       </td>
-      <td><span class="dot ${ag.status === 'online' ? 'online' : 'offline'}"></span></td>
-      <td><strong>${esc(ag.hostname)}</strong></td>
-      <td style="font-family:monospace;font-size:12px">${esc(ag.ip)}</td>
-      <td style="font-family:monospace;font-size:12px">${esc(ag.mac_address || '—')}</td>
-      <td>
-        <input type="text" class="device-group-input" value="${esc(ag.floor || '')}"
-          placeholder="—" onclick="event.stopPropagation()"
-          onchange="updateFloor('${esc(ag.id)}', this.value)">
+      <td><strong>${esc(ag.hostname)}</strong>${exemptBadge(ag)}</td>
+      <td><span class="pc-status ${online ? 'online' : 'offline'}">${online ? 'Online' : 'Offline'}</span></td>
+      <td class="pc-muted">—</td>
+      <td class="pc-mono">${esc(ag.ip || '—')}</td>
+      <td>${ag.floor ? `<span class="pc-tag">${esc(ag.floor)}</span>` : '<span class="pc-muted">—</span>'}</td>
+      <td onclick="event.stopPropagation()">
+        <input type="text" class="device-group-input" value="${esc(ag.device_group || '')}" placeholder="—"
+          aria-label="Group" onchange="updateDeviceGroup('${id}', this.value)">
       </td>
-      <td>
-        <input type="text" class="device-group-input" value="${esc(ag.device_group || '')}"
-          placeholder="—" onclick="event.stopPropagation()"
-          onchange="updateDeviceGroup('${esc(ag.id)}', this.value)">
-      </td>
+      <td class="pc-muted" title="${esc(ag.windows_version || '')}">${esc(shortOS(ag.windows_version))}</td>
       <td>${barHtml(ag.cpu)}</td>
-      <td>${barHtml(ag.ram)}</td>
-      <td class="proc-name" title="${esc(ag.top_process)}">${esc(ag.top_process || '—')}</td>
-      <td style="font-size:12px;color:var(--muted)">${timeSince(ag.last_seen)}</td>
-      <td class="actions">
-        ${meshLink}
-        <button class="btn-sm"
-          onclick="openAgentLogs('${esc(ag.id)}','${esc(ag.hostname)}');event.stopPropagation()">Logs</button>
-        <button class="btn-sm btn-delete-agent" title="Hapus agent ini"
-          onclick="deleteAgent('${esc(ag.id)}','${esc(ag.hostname)}');event.stopPropagation()">
-          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-            <path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-          </svg>
-        </button>
+      <td class="pc-mono">${(ag.ram || 0).toFixed(0)}%</td>
+      <td class="pc-muted">—</td>
+      <td class="pc-muted">${timeSince(ag.last_seen)}</td>
+      <td onclick="event.stopPropagation()">
+        <div class="qa-row">
+          <button class="qa" onclick="quickDeepFreeze('${id}', 'freeze')">Freeze</button>
+          <button class="qa" onclick="quickDeepFreeze('${id}', 'thaw')">Thaw</button>
+          ${remote}
+          <button class="qa qa-more" aria-label="Detail dan aksi lain" onclick="toggleAgentRow('${id}')">⋯</button>
+        </div>
       </td>`;
 
     tr.addEventListener('click', e => {
@@ -266,24 +290,138 @@ function renderAgents(agents) {
     });
     tbody.appendChild(tr);
 
-    if (prevExpanded.has(ag.id)) {
-      expandedRows.add(ag.id);
-      const detTr = makeDetailRow(ag.id);
+    if (expandedRows.has(ag.id)) {
+      const detTr = openDetails.get('detail-' + ag.id) || makeDetailRow(ag.id);
       tbody.appendChild(detTr);
       loadAgentDetail(ag.id, detTr);
     }
   });
 
+  renderFloorOptions(agents);
+  applyAgentFilters();
+}
+
+function renderFloorOptions(agents) {
+  const current = document.getElementById('pc-filter-floor').value;
+  const floors = [...new Set(agents.map(a => a.floor).filter(Boolean).concat(current || []))].sort();
+  [['pc-filter-floor', 'Floor: All', ''], ['header-floor', 'Library Central - All Floors', 'Library Central - ']]
+    .forEach(([elID, all, prefix]) => {
+      const select = document.getElementById(elID);
+      select.innerHTML = `<option value="">${all}</option>` +
+        floors.map(f => `<option value="${esc(f)}">${prefix}${esc(f)}</option>`).join('');
+      select.value = current;
+    });
+}
+
+function pickFloor(floor) {
+  document.getElementById('pc-filter-floor').value = floor;
+  showTab('agents');
+  applyAgentFilters();
+}
+
+function searchPCs(text) {
+  document.getElementById('pc-search').value = text;
+  if (!document.getElementById('tab-agents').classList.contains('active')) showTab('agents');
+  applyAgentFilters();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    document.getElementById('global-search').focus();
+  }
+});
+
+// "Microsoft Windows 11 Pro 10.0.26300 Build …" is too long for a table cell.
+function shortOS(version) {
+  return (version || '—').replace(/^Microsoft /, '').replace('Windows', 'Win').replace(/ \d+\.\d+\.\d+.*$/, '');
+}
+
+function toggleColumn(n, show) {
+  let style = document.getElementById('col-style-' + n);
+  if (show) { if (style) style.remove(); return; }
+  if (!style) {
+    style = document.head.appendChild(document.createElement('style'));
+    style.id = 'col-style-' + n;
+  }
+  style.textContent = `.agents-table > * > tr:not(.detail-row) > :nth-child(${n}) { display: none; }`;
+}
+
+function exportAgentsCSV() {
+  const shown = new Set([...document.querySelectorAll('tr.agent-row:not([hidden])')].map(tr => tr.dataset.id));
+  // A leading =+-@ would run as a formula when the file is opened in Excel.
+  const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Hostname', 'Status', 'IP', 'MAC', 'Floor', 'Group', 'OS', 'CPU %', 'RAM %', 'Last Seen']]
+    .concat(allAgents.filter(a => shown.has(a.id)).map(a =>
+      [a.hostname, a.status, a.ip, a.mac_address, a.floor, a.device_group, a.windows_version, a.cpu, a.ram, a.last_seen]));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = 'computers.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function quickDeepFreeze(agentID, action) {
+  const ag = allAgents.find(a => a.id === agentID);
+  const label = action === 'thaw' ? 'THAW (cair)' : 'FREEZE (beku)';
+  if (!ag || !confirm(`Yakin ingin ${label} ${ag.hostname}?\nPC akan restart segera.`)) return;
+  try {
+    const job = await api('POST', '/deploy', { type: 'deepfreeze', payload: action, args: '', targets: [agentID] });
+    startJobPoller(job.id);
+    alert('Perintah terkirim. Hasilnya ada di tab Deploy, Riwayat Deploy.');
+  } catch (e) {
+    alert('Gagal: ' + e.message);
+  }
+}
+
+// Hides rows rather than rebuilding, so open details and unsaved forms stay.
+// Hidden PCs are also unselected: Wake/Shutdown must only hit what is visible.
+function applyAgentFilters() {
+  const q      = document.getElementById('pc-search').value.trim().toLowerCase();
+  const status = document.getElementById('pc-filter-status').value;
+  const floor  = document.getElementById('pc-filter-floor').value;
+  const freeze = document.getElementById('pc-filter-freeze').value;
+  document.getElementById('header-floor').value = floor;
+  let shown = 0;
+
+  allAgents.forEach(ag => {
+    const row = document.querySelector(`tr.agent-row[data-id="${ag.id}"]`);
+    if (!row) return;
+    const match =
+      (!q || [ag.hostname, ag.ip, ag.mac_address, ag.floor, ag.device_group].join(' ').toLowerCase().includes(q)) &&
+      (!status || (ag.status === 'online' ? 'online' : 'offline') === status) &&
+      (!floor || ag.floor === floor) &&
+      (!freeze || ag.freeze_state === freeze); // not reported yet, so nothing matches
+    row.hidden = !match;
+    const detail = document.getElementById('detail-' + ag.id);
+    if (detail) detail.hidden = !match;
+    if (match) { shown++; return; }
+    selectedAgents.delete(ag.id);
+    row.querySelector('.agent-select-checkbox').checked = false;
+  });
+
+  document.getElementById('pc-count').textContent =
+    shown === allAgents.length ? `${shown} Endpoints` : `${shown} of ${allAgents.length} Endpoints`;
   updateAgentSelectionToolbar();
+}
+
+function selectAllVisibleAgents(checked) {
+  document.querySelectorAll('tr.agent-row:not([hidden]) .agent-select-checkbox').forEach(box => {
+    box.checked = checked;
+    toggleAgentSelected(box.closest('tr').dataset.id, checked);
+  });
 }
 
 function toggleAgentRow(id) {
   const existing = document.getElementById('detail-' + id);
+  const chevron = document.querySelector(`tr.agent-row[data-id="${id}"] .pc-chevron`);
   if (existing) {
     existing.remove();
     expandedRows.delete(id);
+    if (chevron) chevron.textContent = '▸';
     return;
   }
+  if (chevron) chevron.textContent = '▾';
   expandedRows.add(id);
   const agRow = document.querySelector(`tr.agent-row[data-id="${id}"]`);
   if (!agRow) return;
@@ -296,7 +434,7 @@ function makeDetailRow(id) {
   const tr = document.createElement('tr');
   tr.className = 'detail-row';
   tr.id = 'detail-' + id;
-  tr.innerHTML = `<td colspan="12"><div class="detail-content"><p class="no-data">Memuat…</p></div></td>`;
+  tr.innerHTML = `<td colspan="14"><div class="detail-content"><p class="no-data">Memuat…</p></div></td>`;
   return tr;
 }
 
@@ -312,7 +450,9 @@ function updateAgentSelectionToolbar() {
   const wakeBtn    = document.getElementById('btn-wake-selected');
   const shutdownBtn = document.getElementById('btn-shutdown-selected');
   if (!countEl || !wakeBtn || !shutdownBtn) return;
-  countEl.textContent = `${selectedAgents.size} PC dipilih`;
+  countEl.textContent = `${selectedAgents.size} selected`;
+  const visible = document.querySelectorAll('tr.agent-row:not([hidden])').length;
+  document.getElementById('pc-select-all').checked = visible > 0 && selectedAgents.size >= visible;
   wakeBtn.disabled     = selectedAgents.size === 0;
   shutdownBtn.disabled = selectedAgents.size === 0;
 }
@@ -375,16 +515,22 @@ async function shutdownSelectedAgents() {
 
 function buildDeviceProfile(ag) {
   if (!ag) return '<p class="no-data">Data perangkat belum tersedia</p>';
+  const id = esc(ag.id);
   const rows = [
     ['Agent Version', ag.agent_version || '—'],
-    ['Windows Version', ag.windows_version || '—'],
-    ['Kapasitas Disk', ag.disk_capacity_gb ? `${ag.disk_capacity_gb.toFixed(0)} GB` : '—'],
-    ['Aplikasi Terdeteksi', ag.installed_software_count ?? '—'],
-    ['Proses Berjalan', ag.running_process_count ?? '—'],
-  ];
-  return `<table class="device-profile-table">
-    <tbody>${rows.map(([label, val]) => `<tr><td>${label}</td><td>${esc(String(val))}</td></tr>`).join('')}</tbody>
-  </table>`;
+    ['OS Build', ag.windows_version || '—'],
+    ['MAC Address', ag.mac_address || '—'],
+    ['Disk Capacity', ag.disk_capacity_gb ? `${ag.disk_capacity_gb.toFixed(0)} GB` : '—'],
+    ['Detected Apps', ag.installed_software_count ?? '—'],
+    ['Running Processes', ag.running_process_count ?? '—'],
+  ].map(([label, val]) => `<dt>${label}</dt><dd>${esc(String(val))}</dd>`).join('');
+  const edit = (label, value, handler) => `<dt>${label}</dt><dd>
+    <input type="text" class="pc-edit" value="${esc(value || '')}" placeholder="—" onchange="${handler}('${id}', this.value)"></dd>`;
+  return `<dl class="pc-profile">${rows}${edit('Floor', ag.floor, 'updateFloor')}${edit('Group', ag.device_group, 'updateDeviceGroup')}</dl>
+    <div class="pc-profile-actions">
+      <button class="qa" onclick="openAgentLogs('${id}','${esc(ag.hostname)}')">Logs</button>
+      <button class="qa qa-delete" onclick="deleteAgent('${id}','${esc(ag.hostname)}')">Delete agent</button>
+    </div>`;
 }
 
 const NETWORK_MODE_LABELS = { ethernet: 'Ethernet', wifi: 'WiFi', both: 'Keduanya' };
@@ -425,16 +571,62 @@ async function setNetworkMode(agentID, mode, btn) {
   }
 }
 
+// ── Auto shutdown exception (per PC) ───────────────────────────────────────
+// Same rule as server/autoshutdown.go isExempt: empty "until" is permanent.
+function isExemptNow(ag) {
+  if (!ag || !ag.auto_shutdown_exempt) return false;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  return !ag.auto_shutdown_exempt_until || ag.auto_shutdown_exempt_until >= today;
+}
+
+function exemptBadge(ag) {
+  if (!isExemptNow(ag)) return '';
+  const until = ag.auto_shutdown_exempt_until ? ` (s/d ${ag.auto_shutdown_exempt_until})` : '';
+  const title = (ag.auto_shutdown_exempt_reason || 'Tanpa alasan') + until;
+  return ` <span class="badge badge-priority" title="${esc(title)}">No shutdown</span>`;
+}
+
+function buildExemptControl(ag) {
+  if (!ag) return '<p class="no-data">Data perangkat belum tersedia</p>';
+  const id = esc(ag.id);
+  return `<div class="exempt-control" oninput="this.classList.add('dirty')">
+    <label><input type="checkbox" id="ex-on-${id}" ${ag.auto_shutdown_exempt ? 'checked' : ''}>
+      Kecualikan PC ini dari auto shutdown</label>
+    <div class="exempt-fields">
+      <input type="text" id="ex-reason-${id}" maxlength="200" placeholder="Alasan (opsional)"
+        value="${esc(ag.auto_shutdown_exempt_reason || '')}">
+      <input type="date" id="ex-until-${id}" title="Berlaku sampai (kosong = permanen)"
+        value="${esc(ag.auto_shutdown_exempt_until || '')}">
+      <button class="btn-sm" onclick="saveExempt('${id}')">Simpan</button>
+    </div>
+    <p class="no-data">Hanya berlaku untuk jadwal. Tombol Shutdown manual tetap mematikan PC ini.</p>
+  </div>`;
+}
+
+async function saveExempt(agentID) {
+  try {
+    await api('PATCH', `/agents/${agentID}`, {
+      auto_shutdown_exempt:        document.getElementById('ex-on-' + agentID).checked,
+      auto_shutdown_exempt_reason: document.getElementById('ex-reason-' + agentID).value.trim(),
+      auto_shutdown_exempt_until:  document.getElementById('ex-until-' + agentID).value,
+    });
+    document.getElementById('ex-on-' + agentID).closest('.exempt-control').classList.remove('dirty');
+    await loadAgents();
+  } catch (e) {
+    alert('Gagal menyimpan exception: ' + e.message);
+  }
+}
+
 function buildEventList(events) {
-  if (!events || !events.length) return '<p class="no-data">Belum ada event tercatat</p>';
+  if (!events || !events.length) return '<p class="no-data pc-pad">Belum ada event tercatat</p>';
   const rows = events.slice(0, 10).map(e => `
     <tr>
-      <td style="font-size:11px;color:var(--muted);white-space:nowrap">${fmtTime(e.created_at)}</td>
-      <td>${esc(eventTypeLabel(e.type))}</td>
-      <td><span class="badge badge-${e.action}">${esc(e.action)}</span></td>
+      <td>${fmtTime(e.created_at)}</td>
+      <td><span class="pc-tag">${esc(eventTypeLabel(e.type))}</span></td>
+      <td class="pc-link">${esc(e.action)}</td>
     </tr>`).join('');
-  return `<table class="device-profile-table">
-    <thead><tr><th>Waktu</th><th>Tipe</th><th>Aksi</th></tr></thead>
+  return `<table class="proc-table pc-events">
+    <thead><tr><th>Time</th><th>Type</th><th>Action</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
@@ -447,21 +639,33 @@ async function loadAgentDetail(id, tr) {
       api('GET', `/agents/${id}/events?limit=10`).catch(() => []),
     ]);
     const ag = allAgents.find(a => a.id === id);
+    // The 10s refresh must not wipe a field somebody is typing in.
+    if (tr.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const card = (title, body) => `<section class="detail-card"><h4>${title}</h4>${body}</section>`;
     tr.querySelector('.detail-content').innerHTML = `
       <div class="detail-grid">
         <div>
-          <h4>CPU &amp; RAM — 24 Jam Terakhir</h4>
-          ${buildSparklines(metrics)}
-          <h4 style="margin-top:14px">Profil Perangkat</h4>
-          ${buildDeviceProfile(ag)}
-          <h4 style="margin-top:14px">Mode Jaringan</h4>
-          ${buildNetworkModeControl(ag)}
+          ${card(`CPU &amp; RAM — Last 24 Hours (${esc(ag ? ag.hostname : '')})`, buildSparklines(metrics))}
+          ${card('Device Profile', buildDeviceProfile(ag))}
+          <section class="detail-card">
+            <h4>Network Mode</h4>
+            ${buildNetworkModeControl(ag)}
+            <h4 class="pc-divider">Auto Shutdown</h4>
+            ${buildExemptControl(ag)}
+          </section>
         </div>
         <div>
-          <h4>Proses Aktif (${(procs||[]).length})</h4>
-          ${buildProcTable(procs, id)}
-          <h4 style="margin-top:14px">Event Terkini</h4>
-          ${buildEventList(events)}
+          <section class="detail-card pc-flush">
+            <header>
+              <h4>Active Processes (${(procs || []).length})</h4>
+              <button class="pc-tag" onclick="toggleAllProcs('${esc(id)}')">${allProcs.has(id) ? 'Top 25 by CPU' : 'Top 6 by CPU'}</button>
+            </header>
+            ${buildProcTable(procs, id)}
+          </section>
+          <section class="detail-card pc-flush">
+            <header><h4>Recent Events</h4></header>
+            ${buildEventList(events)}
+          </section>
         </div>
       </div>`;
   } catch (e) {
@@ -527,32 +731,30 @@ function buildSparklines(metrics) {
   if (!metrics || metrics.length < 2)
     return '<p class="no-data">Data metrik belum tersedia</p>';
 
-  const W = 300, H = 50, n = metrics.length;
-  const xs = i => (i / (n - 1) * W).toFixed(1);
-  const cpuPts = metrics.map((m, i) => `${xs(i)},${(H - m.cpu / 100 * H).toFixed(1)}`).join(' ');
-  const ramPts = metrics.map((m, i) => `${xs(i)},${(H - m.ram / 100 * H).toFixed(1)}`).join(' ');
+  const W = 360, H = 64, n = metrics.length;
+  const line = (key, color, width) => `<polyline fill="none" stroke="${color}" stroke-width="${width}"
+    vector-effect="non-scaling-stroke" points="${metrics.map((m, i) =>
+      `${(i / (n - 1) * W).toFixed(1)},${(H - Math.min(100, m[key]) / 100 * H).toFixed(1)}`).join(' ')}"/>`;
+  const grid = [21, 42].map(y => `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#e0e0e0"/>`).join('');
   const last = metrics[n - 1];
   return `
-    <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="sparkline">
-      <line x1="0" y1="${(H*0.15).toFixed(1)}" x2="${W}" y2="${(H*0.15).toFixed(1)}"
-            stroke="#fee2e2" stroke-width=".5" stroke-dasharray="4"/>
-      <polyline points="${cpuPts}" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-linejoin="round"/>
-      <polyline points="${ramPts}" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-linejoin="round"/>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="pc-chart">
+      ${grid}${line('ram', '#003b5c', 2)}${line('cpu', '#da1e28', 1.5)}
     </svg>
-    <div class="spark-legend">
-      <span class="legend-cpu">■ CPU: ${last.cpu.toFixed(1)}%</span>
-      <span class="legend-ram">■ RAM: ${last.ram.toFixed(1)}%</span>
+    <div class="pc-legend">
+      <span class="cpu">● CPU: ${last.cpu.toFixed(1)}%</span>
+      <span class="ram">● RAM: ${last.ram.toFixed(1)}%</span>
     </div>`;
 }
 
 const KILL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
 
 function buildProcTable(procs, agentID) {
-  if (!procs || !procs.length) return '<p class="no-data">Tidak ada proses aktif</p>';
-  const rows = procs.slice(0, 25).map(p => `
+  if (!procs || !procs.length) return '<p class="no-data pc-pad">Tidak ada proses aktif</p>';
+  const rows = procs.slice(0, allProcs.has(agentID) ? 25 : 6).map(p => `
     <tr class="proc-row" id="proc-row-${p.pid}">
       <td>${esc(p.name)}</td>
-      <td style="font-family:monospace">${p.pid}</td>
+      <td>${p.pid}</td>
       <td>${(p.cpu || 0).toFixed(1)}%</td>
       <td>${(p.ram || 0).toFixed(1)}%</td>
       <td>
@@ -563,9 +765,15 @@ function buildProcTable(procs, agentID) {
       </td>
     </tr>`).join('');
   return `<table class="proc-table">
-    <thead><tr><th>Proses</th><th>PID</th><th>CPU</th><th>RAM</th><th></th></tr></thead>
+    <thead><tr><th>Process</th><th>PID</th><th>CPU</th><th>RAM</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
+}
+
+function toggleAllProcs(agentID) {
+  if (!allProcs.delete(agentID)) allProcs.add(agentID);
+  const tr = document.getElementById('detail-' + agentID);
+  if (tr) loadAgentDetail(agentID, tr);
 }
 
 // ── Deploy Tab ─────────────────────────────────────────────────────────────
@@ -574,28 +782,125 @@ function showDTab(name) {
   document.querySelectorAll('.inner-tab').forEach(el => el.classList.remove('active'));
   document.getElementById('dtab-' + name).classList.add('active');
   document.querySelector(`.inner-tab[data-dtab="${name}"]`).classList.add('active');
+  if (name === 'update') loadAgentBuild();
+}
+
+// ── Update Agent ───────────────────────────────────────────────────────────
+let agentBuild = null; // the agent.exe currently on the server
+
+// Agents that report "version+hash" understand agent_update.
+const canSelfUpdate = ag => (ag.agent_version || '').includes('+');
+
+function buildState(ag) {
+  if (!agentBuild) return '';
+  if (!canSelfUpdate(ag)) return 'update manual dulu';
+  return ag.agent_version.endsWith('+' + agentBuild.sha) ? 'terbaru' : 'versi lama';
+}
+
+// The native file input is hidden behind a styled button, so the name is shown by hand.
+function showPickedFile(input) {
+  input.closest('.dp-file').querySelector('.dp-file-name').textContent =
+    input.files[0] ? input.files[0].name : 'No file chosen';
+}
+document.addEventListener('change', e => { if (e.target.matches('.dp-file input')) showPickedFile(e.target); });
+
+async function loadAgentBuild() {
+  const info   = document.getElementById('agent-build-info');
+  const button = document.getElementById('btn-agent-update');
+  try {
+    const r = await api('GET', '/agent-build');
+    agentBuild = r.exists ? r : null;
+    info.innerHTML = r.exists
+      ? `<span><strong>agent.exe di server:</strong> <code>${esc(r.sha)}</code> · ${(r.size / 1048576).toFixed(1)} MB ·
+          <span class="pc-muted">diupload ${esc(new Date(r.uploaded_at).toLocaleString('id-ID'))}</span></span>
+         <span class="dp-latest">Latest Build</span>`
+      : 'Belum ada agent.exe di server.';
+  } catch (e) {
+    agentBuild = null;
+    info.textContent = 'Gagal membaca agent.exe di server: ' + e.message;
+  }
+  button.disabled = !agentBuild;
+  renderDeployAgentList();
+}
+
+async function uploadAgentBuild() {
+  const input = document.getElementById('agent-build-input');
+  const info  = document.getElementById('agent-build-info');
+  const file  = input.files[0];
+  if (!file) return;
+  if (file.name.toLowerCase() !== 'agent.exe') {
+    input.value = '';
+    showPickedFile(input);
+    info.textContent = `✗ Nama file harus agent.exe, bukan ${file.name}.`;
+    return;
+  }
+  document.getElementById('btn-agent-update').disabled = true;
+  info.textContent = 'Mengupload agent.exe…';
+  try {
+    const fd = new FormData();
+    fd.append('file', file, 'agent.exe');
+    await api('POST', '/upload', fd);
+    await loadAgentBuild();
+  } catch (e) {
+    input.value = '';
+    showPickedFile(input);
+    info.textContent = `✗ Gagal upload: ${e.message}`;
+  }
+}
+
+async function submitAgentUpdate() {
+  const selected = allAgents.filter(a => deployTargets.has(a.id));
+  if (!selected.length) { alert('Pilih minimal satu PC terlebih dahulu.'); return; }
+  const targets = selected.filter(canSelfUpdate).map(a => a.id);
+  const skipped = selected.length - targets.length;
+  if (!targets.length) { alert('PC terpilih masih agent lama. Update manual sekali dulu.'); return; }
+  const note = skipped ? `\n${skipped} PC dilewati karena agent-nya masih lama.` : '';
+  if (!confirm(`Update agent di ${targets.length} PC?${note}`)) return;
+
+  try {
+    const job = await api('POST', '/deploy', {
+      type: 'agent_update', payload: 'agent.exe', targets, ...deployAdvancedFields(),
+    });
+    loadDeployHistory();
+    startJobPoller(job.id);
+  } catch (e) {
+    alert('Gagal: ' + e.message);
+  }
+}
+
+function updateDeploySelected() {
+  document.getElementById('deploy-selected-badge').textContent = `${deployTargets.size} PC dipilih`;
 }
 
 function renderDeployAgentList() {
   const el = document.getElementById('deploy-agent-list');
+  document.getElementById('deploy-target-count').textContent = `${allAgents.length} Target PCs`;
+  updateDeploySelected();
   if (!allAgents.length) {
     el.innerHTML = '<p class="no-data" style="padding:12px">Tidak ada agent</p>';
     return;
   }
-  el.innerHTML = allAgents.map(ag => `
-    <label class="agent-check-item">
+  const q = document.getElementById('deploy-pc-filter').value.toLowerCase().trim();
+  const shown = allAgents.filter(a => !q || a.hostname.toLowerCase().includes(q) || (a.ip || '').includes(q));
+  document.getElementById('deploy-shown-pill').textContent = `${shown.length} ditampilkan`;
+  el.innerHTML = shown.map(ag => {
+    const state = buildState(ag);
+    return `
+    <label class="agent-check-item ${deployTargets.has(ag.id) ? 'checked' : ''}">
       <input type="checkbox" value="${esc(ag.id)}"
         ${deployTargets.has(ag.id) ? 'checked' : ''}
-        onchange="toggleTarget('${esc(ag.id)}', this.checked)">
+        onchange="toggleTarget('${esc(ag.id)}', this.checked); this.parentElement.classList.toggle('checked', this.checked)">
       <span class="dot ${ag.status === 'online' ? 'online' : 'offline'}"></span>
-      <span>${esc(ag.hostname)}</span>
-      <span class="ip">${esc(ag.ip)}</span>
-    </label>`).join('');
+      <span class="dp-pc"><strong>${esc(ag.hostname)}</strong><span class="ip">${esc(ag.ip)}</span></span>
+      ${state ? `<span class="dp-note ${state === 'terbaru' ? 'ok' : ''}">${esc(state)}</span>` : ''}
+    </label>`;
+  }).join('');
 }
 
 function toggleTarget(id, on) {
   if (on) deployTargets.add(id);
   else    deployTargets.delete(id);
+  updateDeploySelected();
 }
 
 function selectTargets(mode) {
@@ -704,24 +1009,35 @@ async function submitInstallSSH() {
   }
 }
 
+// Runs as soon as a file is picked, so there is no separate upload step.
 async function uploadFile() {
   const input  = document.getElementById('file-input');
   const status = document.getElementById('upload-status');
-  if (!input.files.length) { alert('Pilih file terlebih dahulu.'); return; }
+  const button = document.getElementById('btn-deploy-file');
+  const file   = input.files[0];
 
+  // Drop the previous upload first so Deploy can never send the old file.
+  uploadedFile = null;
+  button.disabled = true;
   status.className = '';
-  status.textContent = 'Mengupload…';
+  if (!file) { status.textContent = 'File diupload otomatis setelah dipilih.'; return; }
+
+  status.textContent = `Mengupload ${file.name}…`;
   try {
     const fd = new FormData();
-    fd.append('file', input.files[0]);
+    fd.append('file', file);
     const r = await api('POST', '/upload', fd);
+    if (input.files[0] !== file) return; // another file was picked meanwhile
     uploadedFile = r.filename;
     status.className = 'ok';
-    status.textContent = '✓ ' + r.filename;
-    document.getElementById('btn-deploy-file').disabled = false;
+    status.textContent = `✓ ${r.filename} siap di-deploy`;
+    button.disabled = false;
   } catch (e) {
+    if (input.files[0] !== file) return;
+    input.value = ''; // lets the same file be picked again to retry
+    showPickedFile(input);
     status.className = 'err';
-    status.textContent = '✗ ' + e.message;
+    status.textContent = `✗ Gagal upload ${file.name}: ${e.message}. Pilih file lagi.`;
   }
 }
 
@@ -732,38 +1048,94 @@ async function loadDeployHistory() {
   } catch (e) { console.error(e); }
 }
 
+const DEPLOY_STATE_LABELS = [
+  ['success', 'sukses'], ['error', 'error'], ['failed', 'gagal'], ['running', 'berjalan'],
+  ['pending', 'antre'], ['offline', 'menunggu PC offline'], ['expired', 'kedaluwarsa'],
+  ['cancelled', 'dibatalkan'], ['skipped_offline', 'dilewati (offline)'], ['skipped_exempt', 'dikecualikan'],
+];
+
+function deploySummary(summary = {}) {
+  return DEPLOY_STATE_LABELS
+    .filter(([state]) => summary[state])
+    .map(([state, label]) => `${summary[state]} ${label}`)
+    .join(' · ');
+}
+
+// Why a still-pending target has not received its command yet.
+function pendingReason(agentID) {
+  const agent = allAgents.find(a => a.id === agentID);
+  return agent && agent.status === 'offline'
+    ? 'Menunggu: PC offline'
+    : 'Antre: menunggu giliran di PC ini';
+}
+
+let deployJobs = [];
+const jobType = j => (j.created_by === 'auto-shutdown' ? 'auto shutdown' : j.type);
+
+// Rebuilding a <select> closes it, so only touch the options when they changed.
+function fillFilter(id, allLabel, values) {
+  const select = document.getElementById(id);
+  const options = [''].concat([...new Set(values)].sort());
+  if (select.dataset.options === options.join('|')) return select.value;
+  const current = select.value;
+  select.dataset.options = options.join('|');
+  select.innerHTML = options.map(v => `<option value="${esc(v)}">${esc(v || allLabel)}</option>`).join('');
+  select.value = options.includes(current) ? current : '';
+  return select.value;
+}
+
 function renderDeployHistory(jobs) {
+  deployJobs = jobs;
   const el = document.getElementById('deploy-history');
-  if (!jobs.length) {
-    el.innerHTML = '<p class="no-data">Belum ada job deploy</p>';
-    return;
-  }
-  el.innerHTML = jobs.slice(0, 30).map(j => {
-    const shortPayload = j.payload.length > 70 ? j.payload.slice(0, 70) + '…' : j.payload;
+  const type = fillFilter('history-type-filter', 'Semua Tipe', jobs.map(jobType));
+  const status = fillFilter('history-status-filter', 'Semua Status', jobs.map(j => j.status));
+  const shown = jobs.slice(0, 30).filter(j => (!type || jobType(j) === type) && (!status || j.status === status));
+  document.getElementById('deploy-history-count').textContent = `${shown.length} job terakhir`;
+
+  // Rows opened by the user must survive the periodic rebuild.
+  const openResults = [...el.querySelectorAll('.job-results.open')];
+  const openIds = new Set(openResults.map(o => o.id));
+  const rows = shown.map(j => {
+    const shortPayload = j.payload.length > 90 ? j.payload.slice(0, 90) + '…' : j.payload;
     const canCancel = j.status === 'pending' || j.status === 'dispatched';
     const cancelBtn = canCancel
-      ? `<button class="btn-sm btn-danger" onclick="cancelDeployJob('${esc(j.id)}',event)" title="Batalkan job ini">✕ Batalkan</button>`
+      ? `<button class="dp-cancel" onclick="cancelDeployJob('${esc(j.id)}',event)" title="Batalkan job ini">× Batalkan</button>`
       : '';
-    const priorityBadge = j.priority ? `<span class="badge badge-priority" title="Priority">P${j.priority}</span>` : '';
+    const priorityBadge = j.priority ? ` <span class="badge badge-priority" title="Priority">P${j.priority}</span>` : '';
     return `
-      <div class="job-card">
-        <div class="job-card-hdr" onclick="toggleJobCard('${esc(j.id)}')">
-          <span class="badge badge-type">${esc(j.type)}</span>
-          <span class="job-payload" title="${esc(j.payload)}">${esc(shortPayload)}</span>
-          ${priorityBadge}
-          <span class="badge badge-${j.status}">${j.status}</span>
-          <span style="color:var(--muted);flex-shrink:0">${timeSince(j.created_at)}</span>
-          ${cancelBtn}
-        </div>
-        <div id="jresults-${esc(j.id)}" class="job-results"></div>
-      </div>`;
+      <tr class="job-row" tabindex="0" role="button" aria-label="Buka log job" aria-expanded="${openIds.has('jresults-' + j.id)}" onclick="toggleJobCard('${esc(j.id)}')"
+          onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleJobCard('${esc(j.id)}'); }">
+        <td class="pc-chevron">${openIds.has('jresults-' + j.id) ? '▾' : '▸'}</td>
+        <td><span class="dp-type dp-type-${esc(jobType(j).replace(' ', '-'))}">${esc(jobType(j))}</span></td>
+        <td class="dp-payload" title="${esc(j.payload)}">${esc(shortPayload)}${priorityBadge}</td>
+        <td class="pc-muted">${esc(deploySummary(j.summary))}</td>
+        <td><span class="dp-status dp-st-${esc(j.status)}">${esc(j.status)}</span></td>
+        <td class="pc-mono dp-time">${fmtDateTime(j.created_at)}<small>${timeSince(j.created_at)}</small></td>
+        <td class="dp-right">${cancelBtn}</td>
+      </tr>
+      <tr class="job-detail-row"><td colspan="7"><div id="jresults-${esc(j.id)}" class="job-results"></div></td></tr>`;
   }).join('');
+  el.innerHTML = `
+    <table class="agents-table dp-table">
+      <thead><tr><th style="width: 40px"></th><th>Tipe</th><th>Perintah / Payload</th><th>Ringkasan Target</th><th>Status</th><th>Waktu</th><th class="dp-right">Aksi</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">Belum ada job deploy</td></tr>'}</tbody>
+    </table>`;
+
+  openResults.forEach(old => {
+    const fresh = document.getElementById(old.id);
+    if (!fresh) return;
+    fresh.replaceWith(old);
+    loadJobResults(old.id.slice('jresults-'.length));
+  });
 }
 
 function toggleJobCard(id) {
   const el = document.getElementById('jresults-' + id);
   if (!el) return;
   const isOpen = el.classList.toggle('open');
+  const row = el.closest('tr').previousElementSibling;
+  row.setAttribute('aria-expanded', isOpen);
+  row.querySelector('.pc-chevron').textContent = isOpen ? '▾' : '▸';
   if (isOpen && !el.innerHTML.trim()) loadJobResults(id);
 }
 
@@ -798,7 +1170,7 @@ async function loadJobResults(id) {
       <div class="result-row">
         <span class="result-status ${r.status}">${r.status}</span>
         <span class="result-agent">${esc(agentName(r.agent_id))}</span>
-        <span class="result-output">${esc(r.output || '(menunggu…)')}</span>
+        <span class="result-output">${esc(r.status === 'pending' ? pendingReason(r.agent_id) : r.output || '(menunggu…)')}</span>
         ${metaStr}
       </div>`;
     }).join('');
@@ -814,9 +1186,6 @@ function startJobPoller(jobId) {
     ticks++;
     const data = await api('GET', '/deploy/' + jobId).catch(() => null);
     if (!data) return;
-    // Refresh results if card is open
-    const el = document.getElementById('jresults-' + jobId);
-    if (el && el.classList.contains('open')) loadJobResults(jobId);
     await loadDeployHistory();
     const allDone = (data.results || []).every(r => !['pending', 'running'].includes(r.status));
     if (allDone || ticks > 120) {
@@ -943,6 +1312,31 @@ function removeWolNetwork(i) {
   renderWolNetworks();
 }
 
+// Index = time.Weekday on the server (0 = Sunday); listed Monday first.
+const AS_DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function renderSchedule(schedule) {
+  document.getElementById('as-days').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(day => {
+    const d = schedule.find(x => x.day === day);
+    return `
+      <div class="as-day">
+        <label><input type="checkbox" id="as-on-${day}" ${d ? 'checked' : ''}> ${AS_DAYS[day]}</label>
+        <input type="time" id="as-open-${day}" value="${esc(d ? d.open : '09:00')}">
+        <input type="time" id="as-close-${day}" value="${esc(d ? d.close : '21:00')}">
+      </div>`;
+  }).join('');
+}
+
+function readSchedule() {
+  return [0, 1, 2, 3, 4, 5, 6]
+    .filter(day => document.getElementById('as-on-' + day).checked)
+    .map(day => ({
+      day,
+      open:  document.getElementById('as-open-' + day).value,
+      close: document.getElementById('as-close-' + day).value,
+    }));
+}
+
 async function loadSettings() {
   try {
     const s = await api('GET', '/settings');
@@ -962,6 +1356,13 @@ async function loadSettings() {
     document.getElementById('s-wol-enabled').checked = s.wol_enabled !== 'false';
     document.getElementById('s-wol-port').value      = s.wol_port              || '9';
     meshBaseURL = s.mesh_url || '';
+    document.getElementById('s-as-enabled').checked = s.auto_shutdown_enabled === 'true';
+    document.getElementById('s-as-report').checked  = s.after_hours_report_enabled === 'true';
+    document.getElementById('s-as-mute').checked    = s.mute_alerts_open_hours === 'true';
+    document.getElementById('s-as-grace').value     = s.auto_shutdown_open_grace_minutes || '30';
+    try {
+      renderSchedule(JSON.parse(s.auto_shutdown_schedule || '[]'));
+    } catch (_) { renderSchedule([]); }
     try {
       const bl = JSON.parse(s.blacklist || '[]');
       document.getElementById('s-blacklist').value = bl.join('\n');
@@ -1014,6 +1415,11 @@ async function saveSettings() {
       wol_enabled:           document.getElementById('s-wol-enabled').checked,
       wol_port:              wolPort,
       wol_networks:          wolNetworks,
+      auto_shutdown_enabled:            document.getElementById('s-as-enabled').checked,
+      after_hours_report_enabled:       document.getElementById('s-as-report').checked,
+      mute_alerts_open_hours:           document.getElementById('s-as-mute').checked,
+      auto_shutdown_open_grace_minutes: document.getElementById('s-as-grace').value,
+      auto_shutdown_schedule:           readSchedule(),
     });
     meshBaseURL = document.getElementById('s-mesh-url').value;
     alert('✓ Pengaturan berhasil disimpan.');
@@ -1050,7 +1456,8 @@ async function loadApplications() {
     }
     const qs = appFilterStatus ? `?status=${encodeURIComponent(appFilterStatus)}` : '';
     const apps = await api('GET', '/applications' + qs);
-    renderApplications(apps || []);
+    loadedApps = apps || [];
+    renderApplications();
 
     // Pending-review badge always reflects the true count, regardless of the
     // currently selected filter.
@@ -1058,6 +1465,7 @@ async function loadApplications() {
       ? (apps || [])
       : await api('GET', '/applications?status=pending_review');
     document.getElementById('app-pending-count').textContent = (pending || []).length;
+    document.getElementById('app-pending-pill').textContent = `${(pending || []).length} Pending Review`;
   } catch (e) {
     console.error('loadApplications:', e);
     if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="empty" style="color:#dc2626">Gagal memuat data: ${esc(e.message)}</td></tr>`;
@@ -1085,31 +1493,64 @@ function statusOptionsHtml(selected) {
     .join('');
 }
 
-function renderApplications(apps) {
+let loadedApps = [];
+
+function visibleApplications() {
+  const q = document.getElementById('app-search').value.toLowerCase().trim();
+  const cat = document.getElementById('app-category-filter').value;
+  return loadedApps.filter(a =>
+    (!cat || (cat === 'none' ? !a.category_id : String(a.category_id) === cat)) &&
+    (!q || [a.product_name, a.company, a.exe_name].some(v => (v || '').toLowerCase().includes(q))));
+}
+
+function renderApplications() {
   const tbody = document.getElementById('applications-tbody');
+  const filter = document.getElementById('app-category-filter');
+  if (filter.options.length !== allCategories.length + 2) {
+    const current = filter.value;
+    filter.innerHTML = '<option value="">Kategori: Semua</option>' +
+      allCategories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
+      '<option value="none">Tanpa kategori</option>';
+    filter.value = current;
+  }
+  const apps = visibleApplications();
   if (!apps.length) {
     tbody.innerHTML = '<tr><td colspan="8" class="empty">Tidak ada aplikasi pada filter ini</td></tr>';
     return;
   }
   tbody.innerHTML = apps.map(app => `
     <tr data-app-id="${app.id}">
-      <td><strong>${esc(app.product_name || app.exe_name)}</strong></td>
-      <td>${esc(app.company || '—')}</td>
-      <td style="font-family:monospace;font-size:12px">${esc(app.exe_name)}</td>
+      <td class="app-name" title="${esc(app.product_name || app.exe_name)}"><strong>${esc(app.product_name || app.exe_name)}</strong></td>
+      <td class="pc-muted app-company" title="${esc(app.company || '')}">${esc(app.company || '—')}</td>
+      <td class="pc-mono">${esc(app.exe_name)}</td>
       <td>
-        <select onchange="updateApplication(${app.id}, this.value, null)">
+        <select class="app-select" aria-label="Kategori untuk ${esc(app.product_name || app.exe_name)}" onchange="updateApplication(${app.id}, this.value, null)">
           ${categoryOptionsHtml(app.category_id)}
         </select>
       </td>
-      <td>${app.device_count}</td>
-      <td>${app.total_executions}</td>
-      <td style="font-size:12px;color:var(--muted)">${timeSince(app.last_seen)}</td>
+      <td class="pc-mono dp-right">${app.device_count}</td>
+      <td class="pc-mono dp-right">${(app.total_executions || 0).toLocaleString('id-ID')}</td>
+      <td class="pc-mono">${timeSince(app.last_seen)}</td>
       <td>
-        <select class="badge badge-${app.status}" onchange="updateApplication(${app.id}, null, this.value)">
+        <select class="app-status app-status-${esc(app.status)}" aria-label="Status" onchange="updateApplication(${app.id}, null, this.value)">
           ${statusOptionsHtml(app.status)}
         </select>
       </td>
     </tr>`).join('');
+}
+
+function exportApplicationsCSV() {
+  // A leading =+-@ would run as a formula when the file is opened in Excel.
+  const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Aplikasi', 'Company', 'Executable', 'Kategori', 'Devices', 'Eksekusi', 'Terakhir Terlihat', 'Status']]
+    .concat(visibleApplications().map(a => [
+      a.product_name || a.exe_name, a.company, a.exe_name,
+      (allCategories.find(c => c.id === a.category_id) || {}).name, a.device_count, a.total_executions, a.last_seen, a.status]));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = 'applications.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 async function updateApplication(id, categoryValue, statusValue) {
@@ -1148,12 +1589,15 @@ async function loadSoftware() {
     const qs = params.toString() ? '?' + params.toString() : '';
     allSoftware = await api('GET', '/v1/software' + qs) || [];
     renderSoftware(allSoftware);
+    document.getElementById('sw-total-pill').textContent = `${allSoftware.length.toLocaleString('id-ID')} Packages`;
+    document.getElementById('sw-visible-count').textContent = `${allSoftware.length.toLocaleString('id-ID')} ditampilkan`;
   } catch (e) {
     console.error('loadSoftware:', e);
     if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="empty" style="color:#dc2626">Gagal memuat data: ${esc(e.message)}</td></tr>`;
   }
 }
 
+let softwareSearchTimer;
 function applySoftwareSearch() {
   softwareSearch = document.getElementById('software-search').value.trim();
   loadSoftware();
@@ -1167,7 +1611,7 @@ function setSoftwareFilter(kind, value) {
   const groupId = kind === 'installType' ? 'software-filter-install-type'
                 : kind === 'updateStatus' ? 'software-filter-update-status'
                 : 'software-filter-platform';
-  document.querySelectorAll(`#${groupId} .inner-tab`).forEach(el => {
+  document.querySelectorAll(`#${groupId} .filter-chip`).forEach(el => {
     el.classList.toggle('active', el.dataset.value === value);
   });
   loadSoftware();
@@ -1180,25 +1624,36 @@ function renderSoftware(items) {
     return;
   }
   tbody.innerHTML = items.map(sw => {
-    const statusBadge = UPDATE_STATUS_BADGE[sw.update_status] || 'badge-expired';
     const statusLabel = UPDATE_STATUS_LABEL[sw.update_status] || sw.update_status || '—';
     const installType = INSTALL_TYPE_LABEL[sw.install_type] || sw.install_type || '—';
     const actionBtn = sw.any_uninstall_supported
-      ? `<button class="btn-sm" onclick="confirmUninstall('${esc(sw.identity_key)}')">Uninstall</button>`
-      : `<button class="btn-sm" disabled title="Tidak ada mekanisme uninstall yang aman untuk software ini pada satu pun endpoint">Uninstall</button>`;
+      ? `<button class="dp-log" onclick="confirmUninstall('${esc(sw.identity_key)}')">Uninstall</button>`
+      : `<button class="dp-log" disabled title="Tidak ada mekanisme uninstall yang aman untuk software ini pada satu pun endpoint">Uninstall</button>`;
     return `
     <tr data-identity-key="${esc(sw.identity_key)}">
-      <td><strong>${esc(sw.name)}</strong></td>
-      <td>${esc(sw.vendor || '—')}</td>
-      <td>${esc(sw.version || '—')}</td>
-      <td>${esc(sw.newest_update || '—')}</td>
-      <td>${esc(installType)}</td>
-      <td><span class="badge ${statusBadge}">${esc(statusLabel)}</span></td>
-      <td>${esc(sw.platform || '—')}</td>
-      <td><a href="#" onclick="openSoftwareEndpoints('${esc(sw.identity_key)}');return false">${sw.endpoint_count}</a></td>
-      <td>${actionBtn}</td>
+      <td class="sw-name" title="${esc(sw.name)}"><strong>${esc(sw.name)}</strong></td>
+      <td class="pc-muted">${esc(sw.vendor || '—')}</td>
+      <td class="pc-mono">${esc(sw.version || '—')}</td>
+      <td class="pc-mono">${esc(sw.newest_update || '—')}</td>
+      <td><span class="sw-pill sw-type-${esc(sw.install_type)}">${esc(installType)}</span></td>
+      <td><span class="sw-pill sw-up-${esc(sw.update_status)}">${esc(statusLabel)}</span></td>
+      <td class="pc-mono">${esc(sw.platform || '—')}</td>
+      <td class="pc-mono dp-right"><a href="#" onclick="openSoftwareEndpoints('${esc(sw.identity_key)}');return false">${sw.endpoint_count}</a></td>
+      <td class="dp-right">${actionBtn}</td>
     </tr>`;
   }).join('');
+}
+
+function exportSoftwareCSV() {
+  // A leading =+-@ would run as a formula when the file is opened in Excel.
+  const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Name', 'Vendor', 'Version', 'Newest Update', 'Install Type', 'Update Status', 'Platform', 'Endpoints']]
+    .concat(allSoftware.map(s => [s.name, s.vendor, s.version, s.newest_update, s.install_type, s.update_status, s.platform, s.endpoint_count]));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = 'software-inventory.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 // ── Software Endpoints Drill-down ───────────────────────────────────────────
@@ -1326,44 +1781,80 @@ const EVENT_TYPE_LABEL = {
 };
 function eventTypeLabel(type) { return EVENT_TYPE_LABEL[type] || type; }
 
+// The design groups raw event types into a few categories. Anything not
+// listed here (wifi_ssid_action and similar agent notes) counts as Konfigurasi.
+const EVENT_CATEGORY = {
+  usb_inserted: 'USB', usb_removed: 'USB', peripheral_connected: 'USB', peripheral_removed: 'USB',
+  download_created: 'Download', download_deleted: 'Download',
+  wallpaper_changed: 'Desktop', theme_changed: 'Desktop',
+  software_installed: 'Instalasi', software_removed: 'Instalasi', software_updated: 'Instalasi',
+  exec_policy: 'Eksekusi',
+};
+const eventCategory = type => EVENT_CATEGORY[type] || 'Konfigurasi';
+let loadedEvents = [];
+
+function eventDetail(e) {
+  try { return JSON.stringify(JSON.parse(e.metadata)); } catch (_) { return e.metadata || ''; }
+}
+
+function visibleEvents() {
+  const q = document.getElementById('events-search').value.trim().toLowerCase();
+  return loadedEvents.filter(e =>
+    (!eventFilterType || eventCategory(e.type) === eventFilterType) &&
+    (!q || `${e.hostname || e.agent_id} ${eventTypeLabel(e.type)} ${eventDetail(e)}`.toLowerCase().includes(q)));
+}
+
 async function loadEvents() {
   const tbody = document.getElementById('events-tbody');
   try {
-    const qs = eventFilterType ? `?type=${encodeURIComponent(eventFilterType)}&limit=200` : '?limit=200';
-    const events = await api('GET', '/events' + qs);
-    renderEvents(events || []);
+    loadedEvents = await api('GET', '/events?limit=200') || [];
+    renderEvents();
   } catch (e) {
     console.error('loadEvents:', e);
     if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="empty" style="color:#dc2626">Gagal memuat data: ${esc(e.message)}</td></tr>`;
   }
 }
 
-function setEventFilter(type) {
-  eventFilterType = type;
-  document.querySelectorAll('#event-filter-tabs .inner-tab').forEach(el => {
-    el.classList.toggle('active', el.dataset.type === type);
+function setEventFilter(cat) {
+  eventFilterType = cat;
+  document.querySelectorAll('#event-filter-tabs .filter-chip').forEach(el => {
+    el.classList.toggle('active', el.dataset.cat === cat);
   });
-  loadEvents();
+  renderEvents();
 }
 
-function renderEvents(events) {
+function renderEvents() {
   const tbody = document.getElementById('events-tbody');
+  const events = visibleEvents();
+  document.getElementById('events-total-pill').textContent = `${loadedEvents.length} Events`;
+  document.getElementById('events-count').textContent = `${events.length} ditampilkan`;
   if (!events.length) {
     tbody.innerHTML = '<tr><td colspan="5" class="empty">Belum ada event pada filter ini</td></tr>';
     return;
   }
   tbody.innerHTML = events.map(e => {
-    let detail = '';
-    try { detail = JSON.stringify(JSON.parse(e.metadata)); } catch (_) { detail = e.metadata || ''; }
+    const detail = eventDetail(e);
     return `
     <tr>
-      <td style="font-size:12px;color:var(--muted);white-space:nowrap">${fmtTime(e.created_at)}</td>
-      <td>${esc(e.hostname || e.agent_id)}</td>
-      <td>${esc(eventTypeLabel(e.type))}</td>
-      <td class="proc-name" title="${esc(detail)}">${esc(detail)}</td>
-      <td><span class="badge badge-${e.action}">${esc(e.action)}</span></td>
+      <td class="pc-mono">${fmtTime(e.created_at)}</td>
+      <td class="ev-host">${esc(e.hostname || e.agent_id)}</td>
+      <td><strong class="ev-type">${esc(eventTypeLabel(e.type))}</strong></td>
+      <td class="pc-mono ev-detail" title="${esc(detail)}">${esc(detail)}</td>
+      <td><span class="ev-action ev-action-${esc(e.action)}">${esc(e.action)}</span></td>
     </tr>`;
   }).join('');
+}
+
+function exportEventsCSV() {
+  // A leading =+-@ would run as a formula when the file is opened in Excel.
+  const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Waktu', 'PC', 'Tipe', 'Detail', 'Aksi']]
+    .concat(visibleEvents().map(e => [e.created_at, e.hostname || e.agent_id, eventTypeLabel(e.type), eventDetail(e), e.action]));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = 'events.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 // ── Floor Map Tab (Layout Editor) ─────────────────────────────────────────
@@ -2102,8 +2593,14 @@ async function loadPolicyRules() {
   }
 }
 
+function resetPolicyForm() {
+  ['pr-name', 'pr-event-type', 'pr-extension', 'pr-location', 'pr-device-group', 'pr-category', 'pr-app-status', 'pr-action']
+    .forEach(id => { document.getElementById(id).value = id === 'pr-action' ? 'log' : ''; });
+}
+
 function renderPolicyRules(rules) {
   const tbody = document.getElementById('policy-rules-tbody');
+  document.getElementById('pr-count').textContent = `${rules.length} ${rules.length === 1 ? 'Rule' : 'Rules'}`;
   if (!rules.length) {
     tbody.innerHTML = '<tr><td colspan="10" class="empty">Belum ada policy rule</td></tr>';
     return;
@@ -2111,19 +2608,19 @@ function renderPolicyRules(rules) {
   const catName = id => (allCategories.find(c => c.id === id) || {}).name || '—';
   tbody.innerHTML = rules.map(r => `
     <tr>
-      <td>${esc(r.name)}</td>
-      <td>${esc(r.event_type || '—')}</td>
-      <td>${r.category_id ? esc(catName(r.category_id)) : '—'}</td>
-      <td>${r.app_status ? esc(APP_STATUS_LABEL[r.app_status] || r.app_status) : '—'}</td>
-      <td>${esc(r.file_extension || '—')}</td>
-      <td>${esc(r.execution_location || '—')}</td>
-      <td>${esc(r.device_group || '—')}</td>
-      <td><span class="badge badge-${r.action}">${esc(r.action)}</span></td>
-      <td>
+      <td><strong>${esc(r.name)}</strong></td>
+      <td class="pc-mono">${esc(r.event_type || '—')}</td>
+      <td class="pc-muted">${r.category_id ? esc(catName(r.category_id)) : '—'}</td>
+      <td class="pc-muted">${r.app_status ? esc(APP_STATUS_LABEL[r.app_status] || r.app_status) : '—'}</td>
+      <td class="pc-mono">${esc(r.file_extension || '—')}</td>
+      <td class="pc-mono">${esc(r.execution_location || '—')}</td>
+      <td class="pc-muted">${esc(r.device_group || '—')}</td>
+      <td><span class="ev-action pr-act-${esc(r.action)}">${esc(r.action)}</span></td>
+      <td class="dp-right">
         <input type="checkbox" ${r.enabled ? 'checked' : ''}
           onchange="togglePolicyRuleEnabled(${r.id}, this.checked, ${JSON.stringify(r).replace(/"/g,'&quot;')})">
       </td>
-      <td><button class="btn-sm" onclick="deletePolicyRule(${r.id})">Hapus</button></td>
+      <td class="dp-right"><button class="pr-del" onclick="deletePolicyRule(${r.id})">Hapus</button></td>
     </tr>`).join('');
 }
 
@@ -2198,6 +2695,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     closeSettings();
     closeAgentLogs();
+    closePolicyRules();
     closeComputerModal();
     lmCloseConfirm(false);
   }
@@ -2205,12 +2703,7 @@ document.addEventListener('keydown', e => {
 
 // ── Init ───────────────────────────────────────────────────────────────────
 (async function init() {
-  // Feeds --header-h so .agents-menu-bar can stick right below the header
-  // bar instead of a hardcoded pixel guess.
-  const headerEl = document.querySelector('header');
-  if (headerEl) {
-    document.documentElement.style.setProperty('--header-h', headerEl.getBoundingClientRect().height + 'px');
-  }
+  document.body.classList.toggle('rail-open', localStorage.getItem('rail_open') === '1');
 
   // support Enter key on login form
   ['login-user', 'login-pass'].forEach(id => {

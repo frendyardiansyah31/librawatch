@@ -112,7 +112,7 @@ func (d *Deployer) PumpAgent(agentID string) bool {
 	if !d.dispatch(agentID, job, attempt) {
 		// Agent went offline between claim and send — release the claim with
 		// no retry charged, since it never actually received anything.
-		if _, err := d.db.UpdateDeployResult(job.ID, agentID, "pending", "", nil, nil, nil, nil); err != nil {
+		if _, err := d.db.UpdateDeployResult(job.ID, agentID, "pending", "", nil, nil, nil); err != nil {
 			slog.Error("release claim failed", "job_id", job.ID, "agent_id", agentID, "error", err)
 		}
 		return false
@@ -139,6 +139,24 @@ func (d *Deployer) DefaultMaxRetry() int {
 		return 3
 	}
 	return parseIntSetting(settings["default_max_retry"], 3)
+}
+
+// CancelJob cancels a job and starts the next queued command on every PC that
+// was running it; otherwise that queue waits for the PC to reconnect.
+func (d *Deployer) CancelJob(jobID string) error {
+	results, err := d.db.GetDeployResultsByJobID(jobID)
+	if err != nil {
+		return err
+	}
+	if err := d.db.CancelDeployJob(jobID); err != nil {
+		return err
+	}
+	for _, r := range results {
+		if r.Status == "running" {
+			d.PumpAgent(r.AgentID)
+		}
+	}
+	return nil
 }
 
 // StartLeaseSweeper runs indefinitely, requeuing or failing commands whose
@@ -173,7 +191,7 @@ func (d *Deployer) sweepExpiredLeases() {
 		if job, jerr := d.db.GetDeployJobByID(r.JobID); jerr == nil && job != nil &&
 			shared.IsDestructivePayload(job.Type, job.Payload) {
 			if _, err := d.db.UpdateDeployResult(r.JobID, r.AgentID, "failed",
-				"execution unconfirmed after agent disconnect — NOT retried", nil, nil, nil, nil); err != nil {
+				"execution unconfirmed after agent disconnect — NOT retried", nil, nil, nil); err != nil {
 				slog.Error("fail unconfirmed destructive lease failed", "job_id", r.JobID, "agent_id", r.AgentID, "error", err)
 			}
 			slog.Warn("command lease expired",
@@ -182,18 +200,20 @@ func (d *Deployer) sweepExpiredLeases() {
 			if err := d.db.UpdateJobStatus(r.JobID); err != nil {
 				slog.Error("update job status failed", "job_id", r.JobID, "error", err)
 			}
+			d.PumpAgent(r.AgentID)
 			continue
 		}
 
 		if r.RetryCount+1 > r.MaxRetry {
 			if _, err := d.db.UpdateDeployResult(r.JobID, r.AgentID, "failed",
-				"Lease timeout: retry limit exceeded", nil, nil, nil, nil); err != nil {
+				"Lease timeout: retry limit exceeded", nil, nil, nil); err != nil {
 				slog.Error("fail expired lease failed", "job_id", r.JobID, "agent_id", r.AgentID, "error", err)
 			}
+			d.PumpAgent(r.AgentID)
 		} else {
 			newRetryCount := r.RetryCount + 1
 			if _, err := d.db.UpdateDeployResult(r.JobID, r.AgentID, "pending",
-				"Lease timeout: retrying", nil, nil, &newRetryCount, nil); err != nil {
+				"Lease timeout: retrying", nil, nil, &newRetryCount); err != nil {
 				slog.Error("requeue expired lease failed", "job_id", r.JobID, "agent_id", r.AgentID, "error", err)
 			}
 			// The agent may still be connected (hung command, dropped WS
@@ -218,7 +238,7 @@ func (d *Deployer) sweepExpiredPending() {
 	}
 	for _, r := range rows {
 		if _, err := d.db.UpdateDeployResult(r.JobID, r.AgentID, "expired",
-			"Expired before execution", nil, nil, nil, nil); err != nil {
+			"Expired before execution", nil, nil, nil); err != nil {
 			slog.Error("expire pending result failed", "job_id", r.JobID, "agent_id", r.AgentID, "error", err)
 		}
 		if err := d.db.UpdateJobStatus(r.JobID); err != nil {
@@ -251,6 +271,15 @@ func (d *Deployer) dispatch(agentID string, job *DeployJob, attempt int) bool {
 		} else {
 			msg.Checksum = sum
 		}
+	case "agent_update":
+		sum, err := d.fileChecksum(job.Payload)
+		if err != nil {
+			// Never replace an agent with something that cannot be verified.
+			slog.Warn("agent update not dispatched: checksum failed", "job_id", job.ID, "error", err)
+			return false
+		}
+		msg.Filename = job.Payload
+		msg.Checksum = sum
 	case "deepfreeze":
 		msg.Action = job.Payload // thaw / freeze / query_df
 		msg.Password = job.Args  // optional DF password

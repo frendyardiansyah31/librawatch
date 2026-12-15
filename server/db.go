@@ -75,6 +75,9 @@ type Agent struct {
 	NetworkModeStatus    string    `json:"network_mode_status"`
 	NetworkModeDetail    string    `json:"network_mode_detail"`
 	NetworkModeUpdatedAt time.Time `json:"network_mode_updated_at"`
+	AutoShutdownExempt       bool   `json:"auto_shutdown_exempt"`
+	AutoShutdownExemptReason string `json:"auto_shutdown_exempt_reason"`
+	AutoShutdownExemptUntil  string `json:"auto_shutdown_exempt_until"` // YYYY-MM-DD, empty = permanent
 }
 
 type AgentWithMetrics struct {
@@ -244,6 +247,9 @@ type DeployJob struct {
 	ExpireAt  *time.Time `json:"expire_at,omitempty"`
 	CreatedBy string     `json:"created_by"`
 	CreatedAt time.Time  `json:"created_at"`
+	// Summary counts this job's targets per status. A pending target whose PC
+	// is offline is counted as "offline". Filled by GetAllDeployJobs only.
+	Summary map[string]int `json:"summary,omitempty"`
 }
 
 type DeployResult struct {
@@ -519,6 +525,30 @@ func (db *DB) migrate() error {
 		PRIMARY KEY (agent_id, identity_key)
 	);
 	CREATE INDEX IF NOT EXISTS idx_software_inventory_key ON software_inventory(identity_key);
+
+	-- Reception check-in PCs (server/kiosk.go), keyed by computer name.
+	-- Deliberately not linked to agents: the kiosk app polls on its own.
+	-- config_version 0 means "not managed yet", and the PC keeps its local settings.
+	CREATE TABLE IF NOT EXISTS kiosk_pcs (
+		name            TEXT PRIMARY KEY,
+		enabled         INTEGER NOT NULL DEFAULT 1,
+		target_url      TEXT    NOT NULL DEFAULT '',
+		idle_seconds    INTEGER NOT NULL DEFAULT 360,
+		config_version  INTEGER NOT NULL DEFAULT 0,
+		updated_by      TEXT    NOT NULL DEFAULT '',
+		updated_at      TEXT    NOT NULL DEFAULT '',
+		last_seen_at    TEXT    NOT NULL DEFAULT '',
+		applied_version INTEGER NOT NULL DEFAULT 0,
+		reported_url    TEXT    NOT NULL DEFAULT '',
+		browser_running INTEGER NOT NULL DEFAULT 0,
+		app_version     TEXT    NOT NULL DEFAULT '',
+		config_error    TEXT    NOT NULL DEFAULT '',
+		command         TEXT    NOT NULL DEFAULT '',
+		command_id      TEXT    NOT NULL DEFAULT '',
+		command_status  TEXT    NOT NULL DEFAULT '',
+		command_error   TEXT    NOT NULL DEFAULT '',
+		command_at      TEXT    NOT NULL DEFAULT ''
+	);
 	`)
 	if err != nil {
 		return err
@@ -536,6 +566,9 @@ func (db *DB) migrate() error {
 		{"network_mode_updated_at", "TEXT NOT NULL DEFAULT ''"},
 		{"mac_address", "TEXT NOT NULL DEFAULT ''"},
 		{"floor", "TEXT NOT NULL DEFAULT ''"},
+		{"auto_shutdown_exempt", "INTEGER NOT NULL DEFAULT 0"},
+		{"auto_shutdown_exempt_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"auto_shutdown_exempt_until", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := db.addColumnIfMissing("agents", col.name, col.decl); err != nil {
 			return fmt.Errorf("add column agents.%s: %w", col.name, err)
@@ -632,7 +665,13 @@ func (db *DB) DeleteAgent(id string) error {
 }
 
 func (db *DB) UpsertAgent(a *Agent) error {
-	_, err := db.Exec(`
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
 		INSERT INTO agents (id, hostname, ip, os, last_seen, mesh_id, status, created_at, agent_version, windows_version, disk_capacity_gb, mac_address)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -648,7 +687,19 @@ func (db *DB) UpsertAgent(a *Agent) error {
 	`, a.ID, a.Hostname, a.IP, a.OS,
 		fmtTime(a.LastSeen), a.MeshID, a.Status, fmtTime(a.CreatedAt),
 		a.AgentVersion, a.WindowsVersion, a.DiskCapacityGB, a.MacAddress)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// IP is live state: if another agent row still holds this IP (its PC was
+	// shut down and the lease moved here), blank that stale copy so only the
+	// PC that actually reports the IP shows it.
+	if a.IP != "" && a.IP != "unknown" {
+		if _, err := tx.Exec(`UPDATE agents SET ip = '' WHERE ip = ? AND id <> ?`, a.IP, a.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
@@ -659,6 +710,7 @@ func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
 			a.desired_network_mode, a.current_network_mode, a.network_mode_status,
 			a.network_mode_detail, a.network_mode_updated_at,
 			a.mac_address, a.floor,
+			a.auto_shutdown_exempt, a.auto_shutdown_exempt_reason, a.auto_shutdown_exempt_until,
 			COALESCE((SELECT cpu  FROM metrics   WHERE agent_id = a.id ORDER BY recorded_at DESC LIMIT 1), 0.0),
 			COALESCE((SELECT ram  FROM metrics   WHERE agent_id = a.id ORDER BY recorded_at DESC LIMIT 1), 0.0),
 			COALESCE((SELECT name FROM processes WHERE agent_id = a.id ORDER BY recorded_at DESC, cpu DESC LIMIT 1), ''),
@@ -683,6 +735,7 @@ func (db *DB) GetAllAgents() ([]AgentWithMetrics, error) {
 			&a.DesiredNetworkMode, &a.CurrentNetworkMode, &a.NetworkModeStatus,
 			&a.NetworkModeDetail, &networkModeUpdatedAt,
 			&a.MacAddress, &a.Floor,
+			&a.AutoShutdownExempt, &a.AutoShutdownExemptReason, &a.AutoShutdownExemptUntil,
 			&a.CPU, &a.RAM, &a.TopProcess,
 			&a.InstalledSoftwareCount, &a.RunningProcessCount,
 		); err != nil {
@@ -702,13 +755,15 @@ func (db *DB) GetAgentByID(id string) (*AgentWithMetrics, error) {
 	err := db.QueryRow(
 		`SELECT id, hostname, ip, os, last_seen, mesh_id, status, created_at, agent_version, windows_version, disk_capacity_gb, device_group,
 		 	desired_network_mode, current_network_mode, network_mode_status, network_mode_detail, network_mode_updated_at,
-		 	mac_address, floor
+		 	mac_address, floor,
+		 	auto_shutdown_exempt, auto_shutdown_exempt_reason, auto_shutdown_exempt_until
 		 FROM agents WHERE id = ?`, id,
 	).Scan(&a.ID, &a.Hostname, &a.IP, &a.OS, &lastSeen, &a.MeshID, &a.Status, &createdAt,
 		&a.AgentVersion, &a.WindowsVersion, &a.DiskCapacityGB, &a.DeviceGroup,
 		&a.DesiredNetworkMode, &a.CurrentNetworkMode, &a.NetworkModeStatus,
 		&a.NetworkModeDetail, &networkModeUpdatedAt,
-		&a.MacAddress, &a.Floor)
+		&a.MacAddress, &a.Floor,
+		&a.AutoShutdownExempt, &a.AutoShutdownExemptReason, &a.AutoShutdownExemptUntil)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1043,7 +1098,41 @@ func (db *DB) GetAllDeployJobs() ([]DeployJob, error) {
 		}
 		result = append(result, j)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, db.fillDeploySummaries(result)
+}
+
+func (db *DB) fillDeploySummaries(jobs []DeployJob) error {
+	rows, err := db.Query(`
+		SELECT r.job_id,
+			CASE WHEN r.status = 'pending' AND a.status = 'offline' THEN 'offline' ELSE r.status END AS state,
+			COUNT(*)
+		FROM deploy_results r LEFT JOIN agents a ON a.id = r.agent_id
+		WHERE r.job_id IN (SELECT id FROM deploy_jobs ORDER BY created_at DESC LIMIT 100)
+		GROUP BY r.job_id, state
+	`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	summaries := map[string]map[string]int{}
+	for rows.Next() {
+		var jobID, state string
+		var n int
+		if err := rows.Scan(&jobID, &state, &n); err != nil {
+			return err
+		}
+		if summaries[jobID] == nil {
+			summaries[jobID] = map[string]int{}
+		}
+		summaries[jobID][state] = n
+	}
+	for i := range jobs {
+		jobs[i].Summary = summaries[jobs[i].ID]
+	}
+	return rows.Err()
 }
 
 func (db *DB) GetDeployJobByID(id string) (*DeployJob, error) {
@@ -1150,19 +1239,12 @@ func scanDeployResult(rows *sql.Rows) (DeployResult, error) {
 // back to a fresh pending state, so a stale lease never lingers. Guarded so a
 // late real agent reply can never overwrite an admin cancellation.
 //
-// expectedAttempt fences an agent's ack against the retry_count that was
-// current when the job was dispatched to it: nil skips the check (used by
-// server-internal transitions — dispatch release, lease-sweep requeue/fail,
-// pending-expiry — which originate a new attempt rather than acking one).
-// A non-nil value that no longer matches the row's current retry_count means
-// the lease sweeper has already requeued this job as a new attempt since the
-// agent picked it up — most likely because the ack for THIS attempt was lost
-// (e.g. the command disabled the network adapter carrying the ack) and the
-// row was reset before the late ack arrived. Rejecting it here (0 rows
-// affected) stops that stale ack from clobbering the newer attempt's state.
-// Returns the number of rows the UPDATE actually matched, so callers can
-// distinguish "applied" from "ignored as stale".
-func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode *int, durationMS *int64, retryCount *int, expectedAttempt *int) (int64, error) {
+// A 'success' or 'cancelled' row is final. Anything else accepts the agent's
+// report even if the lease sweeper has since requeued or failed it: the agent
+// never re-runs a job it has completed (agent/cmddedup.go), so a late report
+// is the real outcome.
+// The returned row count lets the caller tell "applied" from "ignored".
+func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode *int, durationMS *int64, retryCount *int) (int64, error) {
 	var executedAt interface{}
 	if !isPendingLikeStatus(status) {
 		executedAt = fmtTime(nowWIB())
@@ -1175,9 +1257,8 @@ func (db *DB) UpdateDeployResult(jobID, agentID, status, output string, exitCode
 			retry_count = COALESCE(?, retry_count),
 			lease_until = NULL,
 			executed_at = COALESCE(?, executed_at)
-		WHERE job_id = ? AND agent_id = ? AND status <> 'cancelled'
-			AND (? IS NULL OR retry_count = ?)
-	`, status, output, exitCode, durationMS, retryCount, executedAt, jobID, agentID, expectedAttempt, expectedAttempt)
+		WHERE job_id = ? AND agent_id = ? AND status NOT IN ('cancelled', 'success')
+	`, status, output, exitCode, durationMS, retryCount, executedAt, jobID, agentID)
 	if err != nil {
 		return 0, err
 	}
@@ -1474,9 +1555,20 @@ func (db *DB) GetAllSettings() (map[string]string, error) {
 	return settings, rows.Err()
 }
 
+// defaultWifiTargetSSIDs and defaultWifiAllowedSSIDs seed the wifi_target_ssids
+// / wifi_allowed_ssids settings on first run (see InitDefaultSettings) — the
+// UIII Library SSID auto-connect feature (agent/wifi.go). Overridable anytime
+// via POST /api/settings without a redeploy.
+var (
+	defaultWifiTargetSSIDs  = []string{"UIII Library"}
+	defaultWifiAllowedSSIDs = []string{"UIII CampusNet", "UIII CampusNet 2", "UIII Library", "UIII Library 2"}
+)
+
 func (db *DB) InitDefaultSettings(cfg *Config) error {
 	blacklistJSON, _ := json.Marshal(cfg.Alerts.Blacklist)
 	wolNetworksJSON, _ := json.Marshal(cfg.WoL.Networks)
+	wifiTargetSSIDsJSON, _ := json.Marshal(defaultWifiTargetSSIDs)
+	wifiAllowedSSIDsJSON, _ := json.Marshal(defaultWifiAllowedSSIDs)
 
 	// One-time backward-compat note: wol_networks is a brand-new key. If a
 	// Phase 1 install already has a wol_broadcast_address but config.yaml's
@@ -1508,9 +1600,17 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		"mesh_url":              cfg.MeshCentral.URL,
 		"lease_minutes":         fmt.Sprintf("%d", cfg.Deploy.LeaseMinutes),
 		"default_max_retry":     fmt.Sprintf("%d", cfg.Deploy.DefaultMaxRetry),
+		settingAutoShutdownEnabled:  "false",
+		settingAutoShutdownSchedule: defaultAutoShutdownSchedule,
+		settingAutoShutdownGrace:    "30",
+		settingAfterHoursReport:     "true",
+		settingMuteOpenHours:        "true",
 		"wol_enabled":           strconv.FormatBool(cfg.WoL.Enabled),
 		"wol_port":              fmt.Sprintf("%d", cfg.WoL.Port),
 		"wol_networks":          string(wolNetworksJSON),
+		"wifi_target_ssids":     string(wifiTargetSSIDsJSON),
+		"wifi_allowed_ssids":    string(wifiAllowedSSIDsJSON),
+		kioskAllowedHostsKey:    `["checkin-library.uiii.ac.id"]`,
 	}
 
 	for k, v := range defaults {
@@ -1525,6 +1625,141 @@ func (db *DB) InitDefaultSettings(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// ─── Kiosk PC Queries ──────────────────────────────────────────────────────
+
+type KioskPC struct {
+	Name           string
+	Enabled        bool
+	TargetURL      string
+	IdleSeconds    int
+	ConfigVersion  int
+	UpdatedBy      string
+	LastSeen       time.Time
+	AppliedVersion int
+	ReportedURL    string
+	BrowserRunning bool
+	AppVersion     string
+	ConfigError    string
+	Command        string
+	CommandID      string
+	CommandStatus  string
+	CommandError   string
+	CommandAt      time.Time
+}
+
+const kioskColumns = `name, enabled, target_url, idle_seconds, config_version, updated_by,
+	last_seen_at, applied_version, reported_url, browser_running, app_version, config_error,
+	command, command_id, command_status, command_error, command_at`
+
+func scanKioskPC(row interface{ Scan(...any) error }) (KioskPC, error) {
+	var p KioskPC
+	var lastSeen, commandAt string
+	err := row.Scan(&p.Name, &p.Enabled, &p.TargetURL, &p.IdleSeconds, &p.ConfigVersion, &p.UpdatedBy,
+		&lastSeen, &p.AppliedVersion, &p.ReportedURL, &p.BrowserRunning, &p.AppVersion, &p.ConfigError,
+		&p.Command, &p.CommandID, &p.CommandStatus, &p.CommandError, &commandAt)
+	p.LastSeen = parseDBTime(lastSeen)
+	p.CommandAt = parseDBTime(commandAt)
+	return p, err
+}
+
+// RecordKioskHeartbeat stores what the PC reported (creating the row on first
+// contact), records a command result, and claims a pending command not older
+// than cutoff. claimed is true at most once per command: it is marked delivered
+// before the reply is sent, so a lost reply is never retried.
+func (db *DB) RecordKioskHeartbeat(hb kioskHeartbeat, now, cutoff time.Time) (pc KioskPC, claimed bool, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return pc, false, err
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec(`
+		INSERT INTO kiosk_pcs (name, last_seen_at, applied_version, reported_url, browser_running, app_version, config_error)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			last_seen_at = excluded.last_seen_at, applied_version = excluded.applied_version,
+			reported_url = excluded.reported_url, browser_running = excluded.browser_running,
+			app_version = excluded.app_version, config_error = excluded.config_error`,
+		hb.PCName, fmtTime(now), hb.AppliedVersion, hb.URL, hb.BrowserRunning, hb.AppVersion, hb.ConfigError,
+	); err != nil {
+		return pc, false, err
+	}
+
+	if r := hb.CommandResult; r != nil {
+		status := "error"
+		if r.OK {
+			status = "ok"
+		}
+		if _, err = tx.Exec(`UPDATE kiosk_pcs SET command_status = ?, command_error = ?
+			WHERE name = ? AND command_id = ? AND command_status = 'delivered'`,
+			status, r.Error, hb.PCName, r.ID); err != nil {
+			return pc, false, err
+		}
+	}
+
+	res, err := tx.Exec(`UPDATE kiosk_pcs SET command_status = 'delivered'
+		WHERE name = ? AND command_status = 'pending' AND command_at >= ?`, hb.PCName, fmtTime(cutoff))
+	if err != nil {
+		return pc, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return pc, false, err
+	}
+
+	if pc, err = scanKioskPC(tx.QueryRow(`SELECT `+kioskColumns+` FROM kiosk_pcs WHERE name = ?`, hb.PCName)); err != nil {
+		return pc, false, err
+	}
+	return pc, n == 1, tx.Commit()
+}
+
+func (db *DB) ListKioskPCs() ([]KioskPC, error) {
+	rows, err := db.Query(`SELECT ` + kioskColumns + ` FROM kiosk_pcs ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []KioskPC
+	for rows.Next() {
+		pc, err := scanKioskPC(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, pc)
+	}
+	return result, rows.Err()
+}
+
+func (db *DB) KioskPCExists(name string) (bool, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM kiosk_pcs WHERE name = ?`, name).Scan(&n)
+	return n > 0, err
+}
+
+// SetKioskConfig saves the desired config and returns its new version.
+func (db *DB) SetKioskConfig(name string, enabled bool, targetURL string, idleSeconds int, by string, now time.Time) (int, error) {
+	var version int
+	err := db.QueryRow(`UPDATE kiosk_pcs SET enabled = ?, target_url = ?, idle_seconds = ?,
+		config_version = config_version + 1, updated_by = ?, updated_at = ?
+		WHERE name = ? RETURNING config_version`,
+		enabled, targetURL, idleSeconds, by, fmtTime(now), name).Scan(&version)
+	return version, err
+}
+
+// SetKioskCommand puts a command in the PC's single slot. It returns false when
+// a pending command newer than cutoff already occupies it.
+func (db *DB) SetKioskCommand(name, command, id string, now, cutoff time.Time) (bool, error) {
+	res, err := db.Exec(`UPDATE kiosk_pcs
+		SET command = ?, command_id = ?, command_status = 'pending', command_error = '', command_at = ?
+		WHERE name = ? AND NOT (command_status = 'pending' AND command_at >= ?)`,
+		command, id, fmtTime(now), name, fmtTime(cutoff))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // ─── Audit Log Queries ─────────────────────────────────────────────────────

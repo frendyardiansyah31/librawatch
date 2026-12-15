@@ -8,6 +8,9 @@ auth:
   admin_username: "admin"        # WAJIB diganti — username login dashboard
   admin_password: "CHANGE_ME"    # WAJIB diganti — password login dashboard, jangan pakai contoh ini apa adanya
   mcp_token: ""                  # bearer token untuk endpoint /mcp (OpenClaw/bot AI) — generate sendiri, mis: openssl rand -hex 32; kosong = auth /mcp nonaktif
+  kiosk_api_token: ""            # token Next.js untuk /api/v1/kiosks — generate sendiri, mis: openssl rand -hex 32; kosong = ditolak
+  kiosk_pc_token: ""             # token app kiosk untuk heartbeat — HARUS beda dari kiosk_api_token; kosong = ditolak
+  # Host yang boleh jadi URL kiosk bukan di sini, tapi di setting kiosk_allowed_hosts (POST /api/settings).
 
 database:
   path: "./data/library.db"
